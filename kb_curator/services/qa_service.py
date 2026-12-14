@@ -23,6 +23,7 @@ from kb_curator.services.crud import get_entry
 from kb_curator.services.db import get_session_factory
 from kb_curator.services.embedding_service import get_embedding_service
 from kb_curator.services.graph_store import get_graph_store
+from kb_curator.services.retrieval import retrieve
 from kb_curator.services.vector_store import get_vector_store
 
 log = get_logger(__name__)
@@ -43,11 +44,8 @@ class QAService:
         # 2. Vector search
         top_k = request.top_k or qa_cfg.top_k
         vs = get_vector_store(request.kb_id)
-        raw_results = vs.search(
-            query_embedding=query_emb,
-            top_k=top_k,
-            kb_id=request.kb_id,
-        )
+        async with get_session_factory()() as session:
+            raw_results = await retrieve(session, vs, request.kb_id, query_emb, top_k)
 
         # Build vector sources and collect entry_ids
         vector_sources: list[QASource] = []
@@ -109,11 +107,8 @@ class QAService:
         # 2. Vector search
         top_k = request.top_k or qa_cfg.top_k
         vs = get_vector_store(request.kb_id)
-        raw_results = vs.search(
-            query_embedding=query_emb,
-            top_k=top_k,
-            kb_id=request.kb_id,
-        )
+        async with get_session_factory()() as session:
+            raw_results = await retrieve(session, vs, request.kb_id, query_emb, top_k)
 
         vector_sources: list[QASource] = []
         entry_ids: set[str] = set()

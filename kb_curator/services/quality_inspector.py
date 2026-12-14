@@ -16,6 +16,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy import select
+
+from kb_curator.models.db_tables import EntrySearchStats, KnowledgeEntryTable
+from kb_curator.services.retrieval import search_total
 from kb_curator.core.logging import get_logger
 from kb_curator.models.schemas import (
     QualityIssue,
@@ -213,13 +217,13 @@ class QualityInspector:
         try:
             factory = get_session_factory()
             async with factory() as session:
-                entries = await list_entries(
-                    session,
-                    self.kb_id,
-                    status="active",
-                    limit=1000,
+                total = await search_total(session, self.kb_id)
+                entries = await session.execute(
+                    select(KnowledgeEntryTable.id, KnowledgeEntryTable.metadata_json,
+                           EntrySearchStats.excluded, EntrySearchStats.hits)
+                    .outerjoin(EntrySearchStats, EntrySearchStats.entry_id == KnowledgeEntryTable.id)
+                    .where(KnowledgeEntryTable.kb_id == self.kb_id, KnowledgeEntryTable.status == "active")
                 )
-
                 for entry in entries:
                     metadata = {}
                     try:
@@ -229,8 +233,8 @@ class QualityInspector:
                     except Exception:
                         pass
 
-                    search_count = metadata.get("search_count", 0)
-                    hit_count = metadata.get("hit_count", 0)
+                    search_count = metadata.get("search_count", 0) + total - (entry.excluded or 0)
+                    hit_count = metadata.get("hit_count", 0) + (entry.hits or 0)
 
                     # Only flag low hit rate if the entry has actually been searched
                     # but never found relevant. Entries that have never been searched

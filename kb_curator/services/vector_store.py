@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,10 @@ from kb_curator.core.config import get_settings
 from kb_curator.core.logging import get_logger
 
 log = get_logger(__name__)
+
+# 旧版 NumPy 缺少 FAISS 自动检测 CPU 指令集所用的 numpy._core。
+if np.lib.NumpyVersion(np.__version__) < "1.25.0":
+    os.environ.setdefault("FAISS_OPT_LEVEL", "generic")
 
 
 class FAISSVectorStore:
@@ -205,6 +210,7 @@ class FAISSVectorStore:
 
     def get_chunk_ids_by_entry(self, entry_id: str) -> list[str]:
         """Get all chunk IDs belonging to a knowledge entry."""
+        self._ensure_index()
         return [
             cid for cid, meta in self._metadata.items()
             if meta.get("entry_id") == entry_id

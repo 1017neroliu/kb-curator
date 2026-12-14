@@ -356,7 +356,7 @@ class AgentState(BaseModel):
 class SearchRequest(BaseModel):
     """Request body for semantic search."""
     query: str
-    top_k: int = 10
+    top_k: int = Field(default=10, ge=1, le=200)
     filters: dict = {}
 
 class SearchResult(BaseModel):

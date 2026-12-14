@@ -149,6 +149,16 @@ class Neo4jGraphStore:
             return results[0].get("e")
         return None
 
+    async def detach_entry(self, kb_id: str, entry_id: str) -> None:
+        """移除来源关联，仅清理失去最后一个来源的节点。"""
+        await self.execute_write("""
+            MATCH (e:Entity {kb_id: $kb_id})
+            WHERE $entry_id IN e.entry_ids
+            SET e.entry_ids = [id IN e.entry_ids WHERE id <> $entry_id]
+            WITH e WHERE size(e.entry_ids) = 0
+            DETACH DELETE e
+        """, {"kb_id": kb_id, "entry_id": entry_id})
+
     async def get_entities_by_entry(self, entry_id: str, kb_id: str) -> list[dict]:
         """Get all entities associated with a knowledge entry."""
         query = """

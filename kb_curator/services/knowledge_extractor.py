@@ -182,6 +182,7 @@ class KnowledgeExtractor:
         self,
         text: str,
         entry_id: str,
+        entry_version: int = 1,
     ) -> ExtractionResult:
         """Extract knowledge from text and store results in vector store + graph store.
 
@@ -197,7 +198,9 @@ class KnowledgeExtractor:
         """
         result = await self.extract(text)
 
-        if result.errors and not result.text_chunks:
+        if not result.text_chunks and not result.errors:
+            result.errors.append("未生成有效分块")
+        if result.errors:
             return result
 
         try:
@@ -215,13 +218,20 @@ class KnowledgeExtractor:
                     metadatas.append({
                         "kb_id": self.kb_id,
                         "entry_id": entry_id,
+                        "entry_version": entry_version,
                         "chunk_index": chunk.chunk_index,
                         "content": chunk.content,
                     })
 
+            if not chunk_ids or len(chunk_ids) != len(result.text_chunks):
+                raise ValueError("部分分块缺少向量")
             if chunk_ids:
+                old_ids = vector_store.get_chunk_ids_by_entry(entry_id)
                 vector_store.add_batch(chunk_ids, embeddings, metadatas)
+                if old_ids:
+                    vector_store.remove(old_ids)
                 vector_store.save_index()
+                result.metadata["vectors_stored"] = True
                 log.info("chunks_stored_in_faiss", count=len(chunk_ids))
 
             # Store entities and relations in Neo4j
@@ -229,6 +239,9 @@ class KnowledgeExtractor:
                 from kb_curator.services.graph_store import get_graph_store
 
                 graph_store = get_graph_store()
+
+                if old_ids:
+                    await graph_store.detach_entry(self.kb_id, entry_id)
 
                 for entity in result.entities:
                     entity_id = entity.id or f"ent_{uuid4().hex[:12]}"
@@ -263,7 +276,7 @@ class KnowledgeExtractor:
                 log.warning("graph_store_unavailable", error=str(e))
                 result.errors.append(f"Graph store error: {str(e)}")
 
-            result.metadata["stored"] = True
+            result.metadata["stored"] = not result.errors
 
         except Exception as e:
             log.error("store_failed", error=str(e))

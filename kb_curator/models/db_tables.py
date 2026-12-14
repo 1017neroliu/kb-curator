@@ -132,3 +132,20 @@ class QualityReportTable(Base):
     score: Mapped[float] = mapped_column(default=0.0)
     issues_json: Mapped[str] = mapped_column(Text, default="[]")  # JSON array
     inspected_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+
+
+class KnowledgeBaseTable(Base):
+    """空知识库也有独立记录，搜索总数用于计算各条目的曝光量。"""
+
+    __tablename__ = "knowledge_bases"
+    kb_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    search_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class EntrySearchStats(Base):
+    __tablename__ = "entry_search_stats"
+    entry_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kb_id: Mapped[str] = mapped_column(String(64), index=True)
+    # 活跃时曝光次数 = 知识库搜索次数 - 加入前及非活跃期间的搜索次数
+    excluded: Mapped[int] = mapped_column(Integer, default=0)
+    hits: Mapped[int] = mapped_column(Integer, default=0)

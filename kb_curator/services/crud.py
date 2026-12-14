@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kb_curator.core.logging import get_logger
 from kb_curator.models.db_tables import (
     ChangeEventTable,
+    EntrySearchStats,
     ConflictTable,
     DataSourceTable,
     DecisionTable,
@@ -29,6 +30,8 @@ from kb_curator.models.schemas import (
     ReviewTaskType,
     Severity,
 )
+
+from kb_curator.services.retrieval import search_total
 
 log = get_logger(__name__)
 
@@ -53,6 +56,9 @@ async def create_entry(session: AsyncSession, **kwargs: Any) -> KnowledgeEntryTa
         metadata_json=json.dumps(kwargs.get("metadata", {})),
     )
     session.add(entry)
+    total = await search_total(session, entry.kb_id)
+    if total and entry.status == "active":
+        session.add(EntrySearchStats(entry_id=entry.id, kb_id=entry.kb_id, excluded=total))
     await session.commit()
     await session.refresh(entry)
     log.info("entry_created", entry_id=entry.id, kb_id=entry.kb_id)
@@ -89,6 +95,15 @@ async def update_entry(session: AsyncSession, entry_id: str, **kwargs: Any) -> K
     if not entry:
         return None
 
+    if "status" in kwargs and (entry.status == "active") != (kwargs["status"] == "active"):
+        total = await search_total(session, entry.kb_id)
+        stats = await session.get(EntrySearchStats, entry.id)
+        if stats is None:
+            stats = EntrySearchStats(entry_id=entry.id, kb_id=entry.kb_id, excluded=0)
+            session.add(stats)
+        # 暂停时存储已曝光次数的负值，恢复时再加上当前知识库搜索总量。
+        stats.excluded += total if kwargs["status"] == "active" else -total
+
     for key, value in kwargs.items():
         if key == "tags":
             setattr(entry, key, json.dumps(value))
@@ -109,6 +124,7 @@ async def update_entry(session: AsyncSession, entry_id: str, **kwargs: Any) -> K
 
 async def delete_entry(session: AsyncSession, entry_id: str) -> bool:
     """Delete a knowledge entry."""
+    await session.execute(delete(EntrySearchStats).where(EntrySearchStats.entry_id == entry_id))
     await session.execute(
         delete(KnowledgeEntryTable).where(KnowledgeEntryTable.id == entry_id)
     )

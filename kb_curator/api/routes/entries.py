@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime
 from typing import Annotated
 from uuid import uuid4
 
@@ -21,6 +20,7 @@ from kb_curator.models.schemas import (
     SearchRequest,
     SearchResult,
 )
+from kb_curator.services.processing import process_entry, remove_index_data
 from kb_curator.services.crud import (
     count_entries,
     create_entry,
@@ -32,30 +32,6 @@ from kb_curator.services.crud import (
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/knowledge-bases/{kb_id}/entries", tags=["Knowledge Entries"])
-
-
-def _strip_html(text: str) -> str:
-    """Remove HTML markup and return clean text.
-
-    Uses BeautifulSoup to extract visible text, then normalizes whitespace.
-    If the content does not look like HTML, returns it unchanged.
-    """
-    if "<" not in text or ">" not in text:
-        return text
-    try:
-        from bs4 import BeautifulSoup
-
-        soup = BeautifulSoup(text, "html.parser")
-        # Remove script/style elements
-        for tag in soup(["script", "style", "nav", "footer", "header"]):
-            tag.decompose()
-        clean = soup.get_text(separator="\n")
-        # Collapse multiple blank lines
-        lines = [ln.strip() for ln in clean.splitlines()]
-        lines = [ln for ln in lines if ln]
-        return "\n".join(lines)
-    except Exception:
-        return text
 
 
 # ============================================================
@@ -175,7 +151,7 @@ async def upload_document(
             source_id=source_id,
             source_url=f"upload://{filename}",
             tags=["uploaded"],
-            metadata_json={"original_filename": filename, "file_extension": ext},
+            metadata={"original_filename": filename, "file_extension": ext},
         )
     except Exception as e:
         log.error("upload_create_entry_failed", error=str(e))
@@ -195,30 +171,7 @@ async def upload_document(
     # Auto-process if requested
     if auto_process:
         try:
-            from kb_curator.services.knowledge_extractor import create_extractor
-
-            extractor = create_extractor(kb_id=kb_id, source_id=source_id)
-            result = await extractor.extract_and_store(
-                text=_strip_html(content),
-                entry_id=entry.id,
-            )
-
-            # Update entry metadata
-            existing_meta = {"original_filename": filename, "file_extension": ext}
-            existing_meta["processed"] = True
-            existing_meta["processed_at"] = datetime.utcnow().isoformat()
-            existing_meta["extraction_summary"] = {
-                "chunks": len(result.text_chunks),
-                "entities": len(result.entities),
-                "relations": len(result.relations),
-            }
-            await update_entry(session, entry.id, metadata=existing_meta)
-
-            result_summary["processed"] = True
-            result_summary["chunks"] = len(result.text_chunks)
-            result_summary["entities"] = len(result.entities)
-            result_summary["relations"] = len(result.relations)
-            result_summary["errors"] = result.errors
+            result_summary.update(await process_entry(session, entry))
         except Exception as e:
             log.error("upload_process_failed", entry_id=entry.id, error=str(e))
             result_summary["processing_error"] = str(e)
@@ -244,54 +197,17 @@ async def search_entries(
         query_embedding = await embedding_svc.embed(body.query)
 
         vector_store = get_vector_store(kb_id)
-        raw_results = vector_store.search(
-            query_embedding=query_embedding,
-            top_k=body.top_k,
-            kb_id=kb_id,
-        )
+        from kb_curator.services.retrieval import record_search, retrieve
 
-        results = []
-        hit_entry_ids: set[str] = set()
-        for r in raw_results:
-            meta = r.get("metadata", {})
-            # Apply filters if specified
-            if body.filters:
-                skip = False
-                for key, value in body.filters.items():
-                    if meta.get(key) != value:
-                        skip = True
-                        break
-                if skip:
-                    continue
-
-            entry_id = meta.get("entry_id", "")
-            hit_entry_ids.add(entry_id)
-            # Fetch content from metadata or DB
-            content = meta.get("content", "")
-            if not content and entry_id:
-                db_entry = await get_entry(session, entry_id)
-                if db_entry:
-                    content = db_entry.content
-
-            results.append(SearchResult(
-                entry_id=entry_id,
-                content=content,
-                score=r.get("score", 0.0),
-                metadata=meta,
-            ))
-
-        # Update search_count and hit_count for all active entries in this KB
+        rows = await retrieve(session, vector_store, kb_id, query_embedding, body.top_k, body.filters)
+        results = [SearchResult(
+            entry_id=r["metadata"]["entry_id"], content=r["metadata"]["content"],
+            score=r.get("score", 0.0), metadata=r["metadata"],
+        ) for r in rows]
         try:
-            all_entries = await list_entries(session, kb_id, status="active", limit=1000)
-            for entry in all_entries:
-                existing_meta = {}
-                if entry.metadata_json:
-                    existing_meta = json.loads(entry.metadata_json) if isinstance(entry.metadata_json, str) else entry.metadata_json
-                existing_meta["search_count"] = existing_meta.get("search_count", 0) + 1
-                if entry.id in hit_entry_ids:
-                    existing_meta["hit_count"] = existing_meta.get("hit_count", 0) + 1
-                await update_entry(session, entry.id, metadata=existing_meta)
+            await record_search(session, kb_id, {r.entry_id for r in results})
         except Exception as e:
+            await session.rollback()
             log.warning("search_stats_update_failed", error=str(e))
 
         return results
@@ -335,7 +251,18 @@ async def update_knowledge_entry(
         return _table_to_read(entry)
 
     try:
+        changed = "content" in update_data and update_data["content"] != entry.content
+        if changed:
+            meta = json.loads(entry.metadata_json or "{}") or {}
+            meta.update(update_data.get("metadata") or {})
+            meta.update(processed=False, processing_status="pending", extraction_summary={})
+            meta.pop("processed_at", None)
+            update_data["metadata"] = meta
+        else:
+            update_data.pop("content", None)
         updated = await update_entry(session, entry_id, **update_data)
+        if changed:
+            await remove_index_data(kb_id, entry_id)
         if not updated:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update entry")
         return _table_to_read(updated)
@@ -357,6 +284,7 @@ async def delete_knowledge_entry(
     if not entry or entry.kb_id != kb_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
     await delete_entry(session, entry_id)
+    await remove_index_data(kb_id, entry_id)
     return {"status": "deleted", "entry_id": entry_id}
 
 
@@ -376,44 +304,7 @@ async def process_knowledge_entry(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
 
     try:
-        from kb_curator.services.knowledge_extractor import create_extractor
-
-        # Strip HTML if the content looks like markup
-        text = _strip_html(entry.content)
-        log.info("process_entry_text_prepared",
-                 entry_id=entry_id,
-                 original_len=len(entry.content),
-                 cleaned_len=len(text))
-
-        extractor = create_extractor(kb_id=kb_id, source_id=entry.source_id)
-        result = await extractor.extract_and_store(
-            text=text,
-            entry_id=entry_id,
-        )
-
-        # Update entry metadata to mark as processed
-        existing_meta = {}
-        if hasattr(entry, 'metadata_json') and entry.metadata_json:
-            existing_meta = json.loads(entry.metadata_json) if isinstance(entry.metadata_json, str) else entry.metadata_json
-
-        existing_meta["processed"] = True
-        existing_meta["processed_at"] = datetime.utcnow().isoformat()
-        existing_meta["extraction_summary"] = {
-            "chunks": len(result.text_chunks),
-            "entities": len(result.entities),
-            "relations": len(result.relations),
-        }
-
-        await update_entry(session, entry_id, metadata=existing_meta)
-
-        return {
-            "entry_id": entry_id,
-            "status": "processed",
-            "chunks": len(result.text_chunks),
-            "entities": len(result.entities),
-            "relations": len(result.relations),
-            "errors": result.errors,
-        }
+        return await process_entry(session, entry)
     except Exception as e:
         log.error("process_entry_failed", entry_id=entry_id, error=str(e))
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
