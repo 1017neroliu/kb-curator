@@ -1,5 +1,6 @@
 """上传、手动处理、数据源同步共用处理状态。"""
 
+import asyncio
 import json
 from datetime import datetime
 
@@ -43,10 +44,7 @@ async def remove_index_data(kb_id: str, entry_id: str) -> None:
 
     try:
         store = get_vector_store(kb_id)
-        old = store.get_chunk_ids_by_entry(entry_id)
-        if old:
-            store.remove(old)
-            store.save_index()
+        await asyncio.to_thread(store.replace_entry, entry_id, [], [], [])
     except Exception as exc:
         log.warning("vector_cleanup_failed", entry_id=entry_id, error=str(exc))
     try:

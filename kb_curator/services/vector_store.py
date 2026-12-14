@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
+import tempfile
+import threading
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -29,97 +33,169 @@ class FAISSVectorStore:
         self._reverse_map: dict[str, int] = {}  # chunk_id -> faiss_index
         self._metadata: dict[str, dict[str, Any]] = {}  # chunk_id -> metadata
 
+        self._mutex = threading.RLock()
+        self._revision = None
+
+    def _snapshot_revision(self):
+        if self._index_path is None:
+            return None
+        try:
+            stat = (self._index_path / "snapshot.npz").stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
     def _ensure_index(self) -> None:
-        """Lazily initialize the FAISS index."""
-        if self._index is None:
-            import faiss
-
-            self._index = faiss.IndexFlatIP(self._dimension)
-            # Try loading existing index
-            if self._index_path:
-                self._load_index()
-
-    def _load_index(self) -> None:
-        """Load an existing FAISS index and metadata from disk."""
         import faiss
 
-        index_file = self._index_path / "faiss.index"
-        meta_file = self._index_path / "metadata.npz"
-        if index_file.exists() and meta_file.exists():
-            self._index = faiss.read_index(str(index_file))
-            data = np.load(str(meta_file), allow_pickle=True)
-            self._id_map = dict(data["id_map"].item())
-            self._reverse_map = dict(data["reverse_map"].item())
-            self._metadata = dict(data["metadata"].item())
-            log.info("faiss_index_loaded", num_vectors=self._index.ntotal)
+        revision = self._snapshot_revision()
+        if self._index is not None and self._revision == revision:
+            return
+        index = faiss.IndexFlatIP(self._dimension)
+        ids, metadata = {}, {}
+        if self._index_path:
+            legacy = self._index_path / "faiss.index"
+            meta = self._index_path / "metadata.npz"
+            if revision is not None:
+                with np.load(self._index_path / "snapshot.npz", allow_pickle=True) as data:
+                    index = faiss.deserialize_index(data["index"])
+                    ids = data["id_map"].item()
+                    metadata = data["metadata"].item()
+            elif legacy.exists() or meta.exists():
+                # 旧版双文件只读，首次成功写入后切换到完整快照。
+                index = faiss.read_index(str(legacy))
+                with np.load(meta, allow_pickle=True) as data:
+                    ids = data["id_map"].item()
+                    metadata = data["metadata"].item()
+        if (
+            index.d != self._dimension
+            or set(ids) != set(range(index.ntotal))
+            or set(ids.values()) != set(metadata)
+        ):
+            raise ValueError("FAISS 索引维度或分块映射不一致")
+        self._index, self._id_map, self._metadata = index, ids, metadata
+        self._reverse_map = {cid: i for i, cid in ids.items()}
+        self._revision = revision
+
+    def _publish(self):
+        import faiss
+
+        if self._index_path is None:
+            return
+        with tempfile.NamedTemporaryFile(
+            dir=self._index_path, prefix=".snapshot-", delete=False
+        ) as tmp:
+            try:
+                np.savez(
+                    tmp,
+                    index=faiss.serialize_index(self._index),
+                    id_map=self._id_map,
+                    metadata=self._metadata,
+                )
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                os.replace(tmp.name, self._index_path / "snapshot.npz")
+                self._revision = self._snapshot_revision()
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+
+    @contextmanager
+    def _write(self):
+        # 锁覆盖重新加载、变更、发布全过程。读者只会打开原子替换前或后的完整文件。
+        with self._mutex:
+            if self._index_path:
+                self._index_path.mkdir(parents=True, exist_ok=True)
+            with (
+                (self._index_path / ".write.lock").open("a") if self._index_path else nullcontext()
+            ) as lock:
+                if lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                self._ensure_index()
+                try:
+                    yield
+                except BaseException:
+                    if self._index_path:
+                        self._index = None
+                    raise
 
     def save_index(self) -> None:
-        """Persist the FAISS index and metadata to disk."""
+        """保留旧调用接口。修改操作已自动发布，避免旧进程覆盖新快照。"""
+        with self._write():
+            if self._revision is None:
+                self._publish()
+
+    def add(self, chunk_id, embedding, metadata=None) -> None:
+        self.add_batch([chunk_id], [embedding], [metadata])
+
+    def add_batch(self, chunk_ids, embeddings, metadatas=None) -> None:
+        self._change(chunk_ids, embeddings, metadatas)
+
+    def replace_entry(self, entry_id: str, chunk_ids, embeddings, metadatas) -> bool:
+        """一次提交同一条目的旧分块删除和新分块添加。"""
+        if not entry_id:
+            raise ValueError("缺少条目 ID")
+        return self._change(chunk_ids, embeddings, metadatas, entry_id=entry_id)
+
+    def _change(self, chunk_ids, embeddings, metadatas, *, entry_id=None, remove_ids=()) -> bool:
         import faiss
 
-        if self._index_path is None or self._index is None:
-            return
-        self._index_path.mkdir(parents=True, exist_ok=True)
-        faiss.write_index(self._index, str(self._index_path / "faiss.index"))
-        np.savez(
-            str(self._index_path / "metadata.npz"),
-            id_map=self._id_map,
-            reverse_map=self._reverse_map,
-            metadata=self._metadata,
-        )
-        log.info("faiss_index_saved", num_vectors=self._index.ntotal)
+        if len(chunk_ids) != len(embeddings) or len(set(chunk_ids)) != len(chunk_ids):
+            raise ValueError("分块 ID 重复或向量数量不匹配")
+        if chunk_ids:
+            mat = np.array(embeddings, dtype=np.float32)
+            if mat.shape != (len(chunk_ids), self._dimension):
+                raise ValueError("向量维度不匹配")
+            faiss.normalize_L2(mat)
+        with self._write():
+            obsolete = set(remove_ids).intersection(self._reverse_map)
+            if entry_id:
+                obsolete.update(
+                    cid for cid, meta in self._metadata.items() if meta.get("entry_id") == entry_id
+                )
+                if obsolete and metadatas:
+                    newest = max(self._metadata[cid].get("entry_version", 1) for cid in obsolete)
+                    if newest > (metadatas[0] or {}).get("entry_version", 1):
+                        raise ValueError("已有更新版本，跳过过期写入")
+            if any(cid in self._reverse_map and cid not in obsolete for cid in chunk_ids):
+                raise ValueError("分块 ID 已存在")
+            if obsolete:
+                indices = [idx for idx, cid in self._id_map.items() if cid in obsolete]
+                self._index.remove_ids(np.asarray(indices, dtype=np.int64))
+                kept = [cid for _, cid in sorted(self._id_map.items()) if cid not in obsolete]
+                self._id_map = dict(enumerate(kept))
+                self._reverse_map = {cid: i for i, cid in self._id_map.items()}
+                for cid in obsolete:
+                    self._metadata.pop(cid, None)
+            if chunk_ids:
+                start = self._index.ntotal
+                self._index.add(mat)
+                for i, cid in enumerate(chunk_ids):
+                    self._id_map[start + i] = cid
+                    self._reverse_map[cid] = start + i
+                    self._metadata[cid] = (
+                        (metadatas[i] or {}) if metadatas and i < len(metadatas) else {}
+                    )
+            if obsolete or chunk_ids:
+                self._publish()
+            return bool(obsolete)
 
-    def add(self, chunk_id: str, embedding: list[float],
-            metadata: dict[str, Any] | None = None) -> None:
-        """Add a single vector to the index."""
-        import faiss
+    def search(
+        self,
+        query_embedding: list[float],
+        top_k: int = 10,
+        kb_id: str | None = None,
+        threshold: float = 0.0,
+    ) -> list[dict[str, Any]]:
+        with self._mutex:
+            return self._search(query_embedding, top_k, kb_id, threshold)
 
-        self._ensure_index()
-        assert self._index is not None
-
-        vec = np.array([embedding], dtype=np.float32)
-        # Normalize for cosine similarity via inner product
-        faiss.normalize_L2(vec)
-
-        idx = self._index.ntotal
-        self._index.add(vec)
-        self._id_map[idx] = chunk_id
-        self._reverse_map[chunk_id] = idx
-        self._metadata[chunk_id] = metadata or {}
-
-    def add_batch(self, chunk_ids: list[str], embeddings: list[list[float]],
-                  metadatas: list[dict[str, Any] | None] | None = None) -> None:
-        """Add multiple vectors to the index in a single operation.
-
-        Args:
-            chunk_ids: List of unique chunk IDs.
-            embeddings: List of embedding vectors.
-            metadatas: Optional list of metadata dicts for each chunk.
-        """
-        import faiss
-
-        self._ensure_index()
-        assert self._index is not None
-
-        if not chunk_ids:
-            return
-
-        mat = np.array(embeddings, dtype=np.float32)
-        faiss.normalize_L2(mat)
-
-        start_idx = self._index.ntotal
-        self._index.add(mat)
-
-        for i, chunk_id in enumerate(chunk_ids):
-            idx = start_idx + i
-            self._id_map[idx] = chunk_id
-            self._reverse_map[chunk_id] = idx
-            self._metadata[chunk_id] = (metadatas[i] if metadatas and i < len(metadatas) else {})
-
-        log.debug("faiss_batch_added", count=len(chunk_ids))
-
-    def search(self, query_embedding: list[float], top_k: int = 10,
-               kb_id: str | None = None, threshold: float = 0.0) -> list[dict[str, Any]]:
+    def _search(
+        self,
+        query_embedding: list[float],
+        top_k: int = 10,
+        kb_id: str | None = None,
+        threshold: float = 0.0,
+    ) -> list[dict[str, Any]]:
         """Search for similar vectors, optionally filtered by kb_id."""
         import faiss
 
@@ -149,79 +225,31 @@ class FAISSVectorStore:
             # Filter by kb_id if specified
             if kb_id and meta.get("kb_id") != kb_id:
                 continue
-            results.append({
-                "chunk_id": chunk_id,
-                "score": float(score),
-                "metadata": meta,
-            })
+            results.append(
+                {
+                    "chunk_id": chunk_id,
+                    "score": float(score),
+                    "metadata": meta,
+                }
+            )
             if len(results) >= top_k:
                 break
 
         return results
 
     def remove(self, chunk_ids: list[str]) -> None:
-        """Remove vectors by chunk IDs.
-
-        Note: FAISS IndexFlat does not support efficient removal.
-        This rebuilds the index without the specified IDs.
-        """
-        import faiss
-
-        self._ensure_index()
-        assert self._index is not None
-
-        if not chunk_ids:
-            return
-
-        # Collect IDs to keep
-        keep_ids = set(self._reverse_map.keys()) - set(chunk_ids)
-        if not keep_ids:
-            # All removed — reset
-            self._index = faiss.IndexFlatIP(self._dimension)
-            self._id_map.clear()
-            self._reverse_map.clear()
-            self._metadata.clear()
-            return
-
-        # Rebuild index
-        new_index = faiss.IndexFlatIP(self._dimension)
-        new_id_map: dict[int, str] = {}
-        new_reverse_map: dict[str, int] = {}
-
-        vectors = []
-        for chunk_id in keep_ids:
-            old_idx = self._reverse_map[chunk_id]
-            vec = self._index.reconstruct(old_idx)
-            vectors.append(vec)
-
-        if vectors:
-            mat = np.vstack(vectors).astype(np.float32)
-            new_index.add(mat)
-            for i, chunk_id in enumerate(keep_ids):
-                new_id_map[i] = chunk_id
-                new_reverse_map[chunk_id] = i
-
-        self._index = new_index
-        self._id_map = new_id_map
-        self._reverse_map = new_reverse_map
-        # Remove metadata for deleted chunks
-        for cid in chunk_ids:
-            self._metadata.pop(cid, None)
+        self._change([], [], [], remove_ids=chunk_ids)
 
     def get_chunk_ids_by_entry(self, entry_id: str) -> list[str]:
-        """Get all chunk IDs belonging to a knowledge entry."""
-        self._ensure_index()
-        return [
-            cid for cid, meta in self._metadata.items()
-            if meta.get("entry_id") == entry_id
-        ]
+        with self._mutex:
+            self._ensure_index()
+            return [cid for cid, meta in self._metadata.items() if meta.get("entry_id") == entry_id]
 
     @property
     def total_vectors(self) -> int:
-        """Return the number of vectors in the index."""
-        if self._index is None:
-            return 0
-        return self._index.ntotal
+        with self._mutex:
+            self._ensure_index()
+            return self._index.ntotal
 
 
 # ---- Singleton management per kb_id ----

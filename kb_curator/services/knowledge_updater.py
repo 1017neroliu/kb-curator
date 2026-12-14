@@ -138,31 +138,17 @@ class KnowledgeUpdater:
             raise RuntimeError("Vector store not configured")
 
         data = operation.data
-        strategy = operation.strategy
+        strategy = operation.strategy.name
 
-        if strategy == "CREATE" or strategy == "APPEND":
-            # FAISSVectorStore.add_batch(chunk_ids, embeddings, metadatas)
-            chunk_ids = data.get("chunk_ids", data.get("ids", []))
-            embeddings = data.get("embeddings", [])
-            metadatas = data.get("metadatas", [])
-            self._vector_store.add_batch(chunk_ids, embeddings, metadatas)
-            self._vector_store.save_index()
+        ids = data.get("chunk_ids", data.get("ids", []))
+        embeddings = data.get("embeddings", [])
+        metadata = data.get("metadatas", [])
+        if strategy in ("CREATE", "APPEND"):
+            await asyncio.to_thread(self._vector_store.add_batch, ids, embeddings, metadata)
         elif strategy == "REPLACE":
-            # Remove existing then add new
-            old_chunk_ids = self._vector_store.get_chunk_ids_by_entry(operation.entry_id or "")
-            if old_chunk_ids:
-                self._vector_store.remove(old_chunk_ids)
-            chunk_ids = data.get("chunk_ids", data.get("ids", []))
-            embeddings = data.get("embeddings", [])
-            metadatas = data.get("metadatas", [])
-            self._vector_store.add_batch(chunk_ids, embeddings, metadatas)
-            self._vector_store.save_index()
-        elif strategy == "DELETE":
-            if operation.entry_id:
-                chunk_ids = self._vector_store.get_chunk_ids_by_entry(operation.entry_id)
-                if chunk_ids:
-                    self._vector_store.remove(chunk_ids)
-                    self._vector_store.save_index()
+            await asyncio.to_thread(self._vector_store.replace_entry, operation.entry_id, ids, embeddings, metadata)
+        elif strategy == "DELETE" and operation.entry_id:
+            await asyncio.to_thread(self._vector_store.replace_entry, operation.entry_id, [], [], [])
 
     async def _execute_graph_operation(self, operation: UpdateOperation) -> None:
         """Execute a graph store operation."""

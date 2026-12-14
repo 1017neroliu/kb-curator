@@ -225,14 +225,11 @@ class KnowledgeExtractor:
 
             if not chunk_ids or len(chunk_ids) != len(result.text_chunks):
                 raise ValueError("部分分块缺少向量")
-            if chunk_ids:
-                old_ids = vector_store.get_chunk_ids_by_entry(entry_id)
-                vector_store.add_batch(chunk_ids, embeddings, metadatas)
-                if old_ids:
-                    vector_store.remove(old_ids)
-                vector_store.save_index()
-                result.metadata["vectors_stored"] = True
-                log.info("chunks_stored_in_faiss", count=len(chunk_ids))
+            replaced = await asyncio.to_thread(
+                vector_store.replace_entry, entry_id, chunk_ids, embeddings, metadatas
+            )
+            result.metadata["vectors_stored"] = True
+            log.info("chunks_stored_in_faiss", count=len(chunk_ids))
 
             # Store entities and relations in Neo4j
             try:
@@ -240,7 +237,7 @@ class KnowledgeExtractor:
 
                 graph_store = get_graph_store()
 
-                if old_ids:
+                if replaced:
                     await graph_store.detach_entry(self.kb_id, entry_id)
 
                 for entity in result.entities:
