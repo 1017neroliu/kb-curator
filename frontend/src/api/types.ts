@@ -167,6 +167,8 @@ export interface KGRelationCreate {
 export interface KGRelationRead {
   id: string;
   kb_id: string;
+  source_name?: string | null;
+  target_name?: string | null;
   source_entity_id: string;
   target_entity_id: string;
   relation_type: string;
@@ -302,6 +304,7 @@ export interface KnowledgeBaseOverview {
   archived_entries: number;
   deprecated_entries: number;
   data_sources_count: number;
+  pending_reviews: number;
 }
 
 // ============================================================

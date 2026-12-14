@@ -483,3 +483,28 @@ class TestAuthAPI:
         )
         # Auth is disabled by default in test settings
         assert response.status_code == 400
+
+
+async def test_page_totals_and_empty_kb(client):
+    from kb_curator.models.db_tables import KnowledgeEntryTable, ReviewTaskTable
+    from kb_curator.services.db import get_session_factory
+
+    base = '/api/v1/knowledge-bases'
+    assert (await client.post(f'{base}/empty')).status_code == 201
+    assert 'empty' in (await client.get(base)).json()['knowledge_bases']
+    async with get_session_factory()() as session:
+        session.add_all(KnowledgeEntryTable(id=str(i), kb_id='a', title='t', content='c', source_id='s')
+                        for i in range(101))
+        session.add_all(ReviewTaskTable(id=str(i), kb_id='a', title='t', description='d',
+                                        task_type='quality_action' if i < 2 else 'deprecation')
+                        for i in range(8))
+        await session.commit()
+    assert (await client.get(f'{base}/a')).json()['pending_reviews'] == 8
+    for path, count in [('entries?offset=100', 101), ('reviews?type=quality_action&offset=1', 2)]:
+        response = await client.get(f'{base}/a/{path}&limit=1')
+        assert response.headers['X-Total-Count'] == str(count)
+        assert len(response.json()) == 1
+    for path in ['entries', 'reviews', 'events', 'quality/reports']:
+        response = await client.get(f'{base}/empty/{path}')
+        assert response.headers['X-Total-Count'] == '0'
+        assert response.json() == []

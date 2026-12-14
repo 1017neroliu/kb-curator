@@ -1,3 +1,5 @@
+import { usePagination } from '../hooks/usePagination';
+import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState } from 'react';
 import {
   Table, Tag, Select, Button, Modal, Card, Descriptions, Empty,
@@ -26,15 +28,16 @@ const typeLabelMap: Record<ReviewTaskType, string> = {
 };
 
 export default function Reviews() {
-  const kbId = localStorage.getItem('kb_curator_kb_id') || undefined;
+  const kbId = useCurrentKbId();
   const [statusFilter, setStatusFilter] = useState<ReviewTaskStatus | undefined>();
   const [typeFilter, setTypeFilter] = useState<ReviewTaskType | undefined>();
   const [selectedTask, setSelectedTask] = useState<ReviewTaskRead | null>(null);
 
-  const { data: reviews, isLoading } = useReviews(kbId, {
+  const page = usePagination();
+  const { data: resultPage, isLoading } = useReviews(kbId, {
     status: statusFilter,
     type: typeFilter,
-    limit: 100,
+    ...page.params,
   });
   const { data: decisions } = useDecisions(kbId, selectedTask?.id);
 
@@ -105,14 +108,14 @@ export default function Reviews() {
           placeholder="状态过滤"
           allowClear
           style={{ width: 130 }}
-          onChange={(v) => setStatusFilter(v)}
+          onChange={(v) => { page.reset(); setStatusFilter(v); }}
           options={Object.entries(statusLabelMap).map(([value, label]) => ({ value, label }))}
         />
         <Select
           placeholder="类型过滤"
           allowClear
           style={{ width: 130 }}
-          onChange={(v) => setTypeFilter(v)}
+          onChange={(v) => { page.reset(); setTypeFilter(v); }}
           options={Object.entries(typeLabelMap).map(([value, label]) => ({ value, label }))}
         />
       </div>
@@ -120,9 +123,9 @@ export default function Reviews() {
       <Table
         rowKey="id"
         columns={columns}
-        dataSource={reviews}
+        dataSource={resultPage?.items}
         loading={isLoading}
-        pagination={{ pageSize: 20 }}
+        pagination={page.props(resultPage?.total)}
       />
 
       <Modal
@@ -159,7 +162,7 @@ export default function Reviews() {
                 <DecisionForm
                   kbId={kbId!}
                   taskId={selectedTask.id}
-                  onSuccess={() => setSelectedTask(null)}
+                  onSuccess={() => { page.reset(); setSelectedTask(null); }}
                 />
               </Card>
             )}

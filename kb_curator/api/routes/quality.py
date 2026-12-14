@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Response, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kb_curator.api.deps import get_db_session
 from kb_curator.core.logging import get_logger
 from kb_curator.models.schemas import QualityReportRead, QualityIssue
 from kb_curator.services.crud import (
+    PageInfo,
     create_quality_report,
     get_quality_report,
     list_quality_reports,
@@ -90,18 +91,22 @@ async def run_inspection(
 @router.get("/reports", response_model=list[QualityReportRead])
 async def list_reports(
     kb_id: str,
+    response: Response,
     session: Annotated[AsyncSession, Depends(get_db_session)],
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> list[QualityReportRead]:
     """List quality reports for a knowledge base."""
     try:
+        page = PageInfo()
         reports = await list_quality_reports(
             session=session,
             kb_id=kb_id,
             limit=limit,
             offset=offset,
+            page=page,
         )
+        response.headers["X-Total-Count"] = str(page.total)
         return [_table_to_read(r) for r in reports]
     except Exception as e:
         log.error("list_reports_failed", error=str(e))

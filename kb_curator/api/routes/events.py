@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Response, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kb_curator.api.deps import get_db_session
 from kb_curator.core.logging import get_logger
 from kb_curator.models.schemas import ChangeEventCreate, ChangeEventRead, ChangeType
 from kb_curator.services.crud import (
+    PageInfo,
     create_change_event,
     get_change_event,
     list_change_events,
@@ -44,6 +45,7 @@ async def create_event(
 @router.get("", response_model=list[ChangeEventRead])
 async def list_events(
     kb_id: str,
+    response: Response,
     session: Annotated[AsyncSession, Depends(get_db_session)],
     change_type: ChangeType | None = None,
     limit: int = Query(default=50, ge=1, le=200),
@@ -51,13 +53,16 @@ async def list_events(
 ) -> list[ChangeEventRead]:
     """List change events for a knowledge base."""
     try:
+        page = PageInfo()
         events = await list_change_events(
             session=session,
             kb_id=kb_id,
             change_type=change_type.value if change_type else None,
             limit=limit,
             offset=offset,
+            page=page,
         )
+        response.headers["X-Total-Count"] = str(page.total)
         return [_table_to_read(e) for e in events]
     except Exception as e:
         log.error("list_events_failed", error=str(e))

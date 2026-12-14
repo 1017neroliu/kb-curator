@@ -7,7 +7,7 @@ import os
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form, status
+from fastapi import APIRouter, Response, Depends, HTTPException, Query, UploadFile, File, Form, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kb_curator.api.deps import SessionDep
@@ -22,6 +22,7 @@ from kb_curator.models.schemas import (
 )
 from kb_curator.services.processing import process_entry, remove_index_data
 from kb_curator.services.crud import (
+    PageInfo,
     count_entries,
     create_entry,
     delete_entry,
@@ -62,19 +63,23 @@ async def create_knowledge_entry(
 @router.get("", response_model=list[KnowledgeEntryRead])
 async def list_knowledge_entries(
     kb_id: str,
+    response: Response,
     session: SessionDep,
     entry_status: EntryStatus | None = Query(None, alias="status"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> list[KnowledgeEntryRead]:
     """List knowledge entries for a knowledge base."""
+    page = PageInfo()
     entries = await list_entries(
         session=session,
         kb_id=kb_id,
         status=entry_status.value if entry_status else None,
         limit=limit,
         offset=offset,
+        page=page,
     )
+    response.headers["X-Total-Count"] = str(page.total)
     return [_table_to_read(e) for e in entries]
 
 

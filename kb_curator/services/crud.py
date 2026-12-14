@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Sequence
 from uuid import uuid4
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kb_curator.core.logging import get_logger
@@ -34,6 +35,15 @@ from kb_curator.models.schemas import (
 from kb_curator.services.retrieval import search_total
 
 log = get_logger(__name__)
+
+
+@dataclass
+class PageInfo:
+    total: int = 0
+
+    async def count(self, session: AsyncSession, stmt: Any) -> None:
+        query = stmt.with_only_columns(func.count(), maintain_column_froms=True)
+        self.total = await session.scalar(query) or 0
 
 
 # ============================================================
@@ -79,12 +89,16 @@ async def list_entries(
     status: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    *,
+    page: PageInfo | None = None,
 ) -> Sequence[KnowledgeEntryTable]:
     """List knowledge entries for a KB, optionally filtered by status."""
     stmt = select(KnowledgeEntryTable).where(KnowledgeEntryTable.kb_id == kb_id)
     if status:
         stmt = stmt.where(KnowledgeEntryTable.status == status)
-    stmt = stmt.order_by(KnowledgeEntryTable.updated_at.desc()).offset(offset).limit(limit)
+    if page is not None:
+        await page.count(session, stmt)
+    stmt = stmt.order_by(KnowledgeEntryTable.updated_at.desc(), KnowledgeEntryTable.id.desc()).offset(offset).limit(limit)
     result = await session.execute(stmt)
     return result.scalars().all()
 
@@ -184,12 +198,16 @@ async def list_change_events(
     change_type: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    *,
+    page: PageInfo | None = None,
 ) -> Sequence[ChangeEventTable]:
     """List change events for a KB."""
     stmt = select(ChangeEventTable).where(ChangeEventTable.kb_id == kb_id)
     if change_type:
         stmt = stmt.where(ChangeEventTable.change_type == change_type)
-    stmt = stmt.order_by(ChangeEventTable.detected_at.desc()).offset(offset).limit(limit)
+    if page is not None:
+        await page.count(session, stmt)
+    stmt = stmt.order_by(ChangeEventTable.detected_at.desc(), ChangeEventTable.id.desc()).offset(offset).limit(limit)
     result = await session.execute(stmt)
     return result.scalars().all()
 
@@ -283,12 +301,19 @@ async def list_review_tasks(
     status: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    *,
+    task_type: str | None = None,
+    page: PageInfo | None = None,
 ) -> Sequence[ReviewTaskTable]:
     """List review tasks for a KB, optionally filtered by status."""
     stmt = select(ReviewTaskTable).where(ReviewTaskTable.kb_id == kb_id)
     if status:
         stmt = stmt.where(ReviewTaskTable.status == status)
-    stmt = stmt.order_by(ReviewTaskTable.created_at.desc()).offset(offset).limit(limit)
+    if task_type:
+        stmt = stmt.where(ReviewTaskTable.task_type == task_type)
+    if page is not None:
+        await page.count(session, stmt)
+    stmt = stmt.order_by(ReviewTaskTable.created_at.desc(), ReviewTaskTable.id.desc()).offset(offset).limit(limit)
     result = await session.execute(stmt)
     return result.scalars().all()
 
@@ -460,14 +485,13 @@ async def list_quality_reports(
     kb_id: str,
     limit: int = 20,
     offset: int = 0,
+    *,
+    page: PageInfo | None = None,
 ) -> Sequence[QualityReportTable]:
     """List quality reports for a KB."""
-    stmt = (
-        select(QualityReportTable)
-        .where(QualityReportTable.kb_id == kb_id)
-        .order_by(QualityReportTable.inspected_at.desc())
-        .offset(offset)
-        .limit(limit)
-    )
+    stmt = select(QualityReportTable).where(QualityReportTable.kb_id == kb_id)
+    if page is not None:
+        await page.count(session, stmt)
+    stmt = stmt.order_by(QualityReportTable.inspected_at.desc(), QualityReportTable.id.desc()).offset(offset).limit(limit)
     result = await session.execute(stmt)
     return result.scalars().all()

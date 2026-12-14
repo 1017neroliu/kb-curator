@@ -1,3 +1,4 @@
+import { readPage } from './usePagination';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import apiClient from '../api/client';
 import type { QualityReportRead } from '../api/types';
@@ -9,11 +10,11 @@ export function useQualityReports(
   return useQuery({
     queryKey: ['qualityReports', kbId, params],
     queryFn: async () => {
-      const { data } = await apiClient.get<QualityReportRead[]>(
+      const response = await apiClient.get<QualityReportRead[]>(
         `/knowledge-bases/${kbId}/quality/reports`,
         { params },
       );
-      return data;
+      return readPage(response);
     },
     enabled: !!kbId,
   });

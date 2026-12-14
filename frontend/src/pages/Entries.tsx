@@ -1,3 +1,5 @@
+import { usePagination } from '../hooks/usePagination';
+import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -24,7 +26,7 @@ const statusLabelMap: Record<EntryStatus, string> = {
 };
 
 export default function Entries() {
-  const kbId = localStorage.getItem('kb_curator_kb_id') || undefined;
+  const kbId = useCurrentKbId();
   const navigate = useNavigate();
   const [statusFilter, setStatusFilter] = useState<EntryStatus | undefined>();
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -33,7 +35,8 @@ export default function Entries() {
   const [processingEntryId, setProcessingEntryId] = useState<string | null>(null);
   const [form] = Form.useForm();
 
-  const { data: entries, isLoading } = useEntries(kbId, { status: statusFilter, limit: 100 });
+  const page = usePagination();
+  const { data: resultPage, isLoading } = useEntries(kbId, { status: statusFilter, ...page.params });
   const createEntry = useCreateEntry(kbId);
   const deleteEntry = useDeleteEntry(kbId);
   const processEntry = useProcessEntry(kbId);
@@ -44,6 +47,7 @@ export default function Entries() {
     const labels: Record<EntryStatus, string> = { active: '恢复', archived: '归档', deprecated: '废弃' };
     try {
       await updateEntry.mutateAsync({ entryId, body: { status: newStatus } });
+      if (statusFilter) page.reset();
       message.success(`条目已${labels[newStatus]}`);
     } catch {
       message.error('操作失败');
@@ -53,6 +57,7 @@ export default function Entries() {
   const handleCreate = async (values: Omit<KnowledgeEntryCreate, 'kb_id'>) => {
     try {
       await createEntry.mutateAsync(values);
+      page.reset();
       message.success('条目已创建');
       setCreateModalOpen(false);
       form.resetFields();
@@ -64,6 +69,7 @@ export default function Entries() {
   const handleDelete = async (entryId: string) => {
     try {
       await deleteEntry.mutateAsync(entryId);
+      page.reset();
       message.success('条目已删除');
     } catch {
       message.error('删除失败');
@@ -75,6 +81,10 @@ export default function Entries() {
     setProcessingEntryId(entryId);
     try {
       const result = await processEntry.mutateAsync(entryId);
+      if (result.status !== 'processed') {
+        message.warning(result.status === 'partial' ? '部分处理失败，请重试' : '处理失败，请重试');
+        return;
+      }
       message.success(`处理完成：${result.chunks} 个分块，${result.entities} 个实体，${result.relations} 个关系`);
     } catch {
       message.error('处理失败');
@@ -88,9 +98,12 @@ export default function Entries() {
       const result = await uploadDocument.mutateAsync({ file });
       if (result.processed) {
         message.success(`上传并处理完成：${result.chunks} 个分块，${result.entities} 个实体`);
+      } else if (result.errors?.length || result.processing_error) {
+        message.warning('文档已上传，自动处理未完成，请重试');
       } else {
         message.success('文档已上传，但未自动处理');
       }
+      page.reset();
       setUploadModalOpen(false);
     } catch {
       message.error('上传失败');
@@ -133,6 +146,8 @@ export default function Entries() {
       key: 'processed',
       width: 80,
       render: (_: unknown, record: KnowledgeEntryRead) => (
+        record.metadata?.processing_status === 'failed' ? <Tag color="red">失败</Tag> :
+        record.metadata?.processing_status === 'partial' ? <Tag color="orange">部分失败</Tag> :
         isProcessed(record)
           ? <Tag color="blue">已处理</Tag>
           : <Tag color="default">未处理</Tag>
@@ -235,7 +250,7 @@ export default function Entries() {
             placeholder="状态过滤"
             allowClear
             style={{ width: 120 }}
-            onChange={(v) => setStatusFilter(v)}
+            onChange={(v) => { page.reset(); setStatusFilter(v); }}
             options={[
               { label: '活跃', value: 'active' },
               { label: '已归档', value: 'archived' },
@@ -272,9 +287,9 @@ export default function Entries() {
       <Table
         rowKey="id"
         columns={columns}
-        dataSource={entries}
+        dataSource={resultPage?.items}
         loading={isLoading}
-        pagination={{ pageSize: 20 }}
+        pagination={page.props(resultPage?.total)}
       />
 
       <Modal

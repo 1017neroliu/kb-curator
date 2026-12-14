@@ -1,3 +1,5 @@
+import { usePagination } from '../hooks/usePagination';
+import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState } from 'react';
 import {
   Table, Card, Button, Tag, Descriptions, Modal, Empty, Select, message, Space,
@@ -24,15 +26,16 @@ const severityColorMap: Record<Severity, string> = {
 };
 
 export default function Quality() {
-  const kbId = localStorage.getItem('kb_curator_kb_id') || undefined;
+  const kbId = useCurrentKbId();
   const [selectedReport, setSelectedReport] = useState<QualityReportRead | null>(null);
   const [inspectionType, setInspectionType] = useState<'full' | 'incremental' | 'targeted'>('incremental');
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
   const runInspection = useRunInspection(kbId);
-  const { data: reports, isLoading } = useQualityReports(kbId, { limit: 20 });
-  const { data: entries } = useEntries(kbId, { limit: 200 });
+  const page = usePagination(10);
+  const { data: resultPage, isLoading } = useQualityReports(kbId, { ...page.params });
+  const { data: entries } = useEntries(inspectionType === 'targeted' ? kbId : undefined, { limit: 200 });
 
-  const entryOptions = (entries ?? []).map((e) => ({
+  const entryOptions = (entries?.items ?? []).map((e) => ({
     label: e.title?.length > 40 ? `${e.title.slice(0, 40)}...` : e.title || e.id,
     value: e.id,
   }));
@@ -48,6 +51,7 @@ export default function Quality() {
         params.entry_ids = selectedEntryIds.join(',');
       }
       const result = await runInspection.mutateAsync(params);
+      page.reset();
       message.success(`巡检完成，评分: ${result.score}`);
     } catch {
       message.error('巡检失败');
@@ -150,9 +154,9 @@ export default function Quality() {
       <Table
         rowKey="id"
         columns={columns}
-        dataSource={reports}
+        dataSource={resultPage?.items}
         loading={isLoading}
-        pagination={{ pageSize: 10 }}
+        pagination={page.props(resultPage?.total)}
       />
 
       <Modal

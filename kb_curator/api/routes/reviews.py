@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Response, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kb_curator.api.deps import SessionDep
@@ -20,6 +20,7 @@ from kb_curator.models.schemas import (
 from pydantic import BaseModel
 
 from kb_curator.services.crud import (
+    PageInfo,
     create_decision,
     create_review_task,
     get_review_task,
@@ -47,6 +48,7 @@ router = APIRouter(prefix="/knowledge-bases/{kb_id}/reviews", tags=["Reviews"])
 @router.get("", response_model=list[ReviewTaskRead])
 async def list_reviews(
     kb_id: str,
+    response: Response,
     session: SessionDep,
     task_status: ReviewTaskStatus | None = Query(None, alias="status"),
     task_type: ReviewTaskType | None = Query(None, alias="type"),
@@ -54,20 +56,18 @@ async def list_reviews(
     offset: int = Query(default=0, ge=0),
 ) -> list[ReviewTaskRead]:
     """List review tasks for a knowledge base, optionally filtered by status and type."""
+    page = PageInfo()
     tasks = await list_review_tasks(
         session=session,
         kb_id=kb_id,
         status=task_status.value if task_status else None,
         limit=limit,
         offset=offset,
+        page=page,
+        task_type=task_type.value if task_type else None,
     )
-    results = []
-    for t in tasks:
-        # Filter by task_type if specified (not handled by CRUD layer)
-        if task_type and t.task_type != task_type.value:
-            continue
-        results.append(_task_to_read(t))
-    return results
+    response.headers["X-Total-Count"] = str(page.total)
+    return [_task_to_read(t) for t in tasks]
 
 
 @router.get("/{task_id}", response_model=ReviewTaskRead)

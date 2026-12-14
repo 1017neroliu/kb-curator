@@ -221,6 +221,8 @@ class KGRelationRead(BaseModel):
     """Response model for a KG relation."""
     id: str
     kb_id: str
+    source_name: str | None = None
+    target_name: str | None = None
     source_entity_id: str
     target_entity_id: str
     relation_type: str

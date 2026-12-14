@@ -1,3 +1,4 @@
+import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Button, Input, Typography, Space, Empty, Spin, Collapse, Tag, App } from 'antd';
 import { SendOutlined, ClearOutlined, RobotOutlined, UserOutlined } from '@ant-design/icons';
@@ -15,7 +16,7 @@ interface DisplayMessage {
 }
 
 export default function QA() {
-  const kbId = localStorage.getItem('kb_curator_kb_id') || '';
+  const kbId = useCurrentKbId();
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);

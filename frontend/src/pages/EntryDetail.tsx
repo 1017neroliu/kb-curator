@@ -1,3 +1,4 @@
+import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Descriptions, Card, Spin, Tag, Button, Typography, Space } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
@@ -21,7 +22,7 @@ const statusLabelMap: Record<EntryStatus, string> = {
 export default function EntryDetail() {
   const { entryId } = useParams<{ entryId: string }>();
   const navigate = useNavigate();
-  const kbId = localStorage.getItem('kb_curator_kb_id') || undefined;
+  const kbId = useCurrentKbId();
   const { data: entry, isLoading } = useEntry(kbId, entryId);
 
   if (isLoading) return <Spin size="large" style={{ display: 'block', margin: '100px auto' }} />;

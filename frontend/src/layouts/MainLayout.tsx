@@ -39,10 +39,12 @@ export default function MainLayout() {
 
   const { data: kbList } = useKnowledgeBases();
   const createKb = useCreateKnowledgeBase();
-  const currentKbId = localStorage.getItem('kb_curator_kb_id') || '';
-  const setCurrentKbId = (id: string) => {
-    localStorage.setItem('kb_curator_kb_id', id);
-    window.location.reload();
+  const [currentKbId, selectKb] = useState(() => localStorage.getItem('kb_curator_kb_id') || '');
+  const setCurrentKbId = (id?: string) => {
+    if (id) localStorage.setItem('kb_curator_kb_id', id);
+    else localStorage.removeItem('kb_curator_kb_id');
+    selectKb(id || '');
+    if (location.pathname.startsWith('/entries/')) navigate('/entries', { replace: true });
   };
 
   const handleCreateKb = () => {
@@ -109,7 +111,7 @@ export default function MainLayout() {
           </Space>
         </Header>
         <Content style={{ margin: 24, minHeight: 280 }}>
-          <Outlet />
+          <Outlet key={currentKbId} context={currentKbId} />
         </Content>
       </Layout>
       <Modal

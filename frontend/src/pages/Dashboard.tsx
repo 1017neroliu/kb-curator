@@ -5,24 +5,19 @@ import {
   InboxOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
-import { useKnowledgeBase } from '../hooks/useKnowledgeBases';
-import { useReviews } from '../hooks/useReviews';
+import { useKnowledgeBase, useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useQualityReports } from '../hooks/useQuality';
 import { useEvents } from '../hooks/useEvents';
 import QualityScore from '../components/QualityScore';
 import EventTimeline from '../components/EventTimeline';
 
-function useCurrentKbId() {
-  return localStorage.getItem('kb_curator_kb_id') || undefined;
-}
-
 export default function Dashboard() {
   const kbId = useCurrentKbId();
   const { data: kbOverview, isLoading: kbLoading, error: kbError } = useKnowledgeBase(kbId);
-  const { data: reviews } = useReviews(kbId, { status: 'pending', limit: 5 });
-  const { data: reports } = useQualityReports(kbId, { limit: 1 });
-  const { data: events } = useEvents(kbId, { limit: 10 });
-  const latestReport = reports?.[0];
+  const { data: reportPage } = useQualityReports(kbId, { limit: 1 });
+  const { data: eventPage } = useEvents(kbId, { limit: 10 });
+  const events = eventPage?.items;
+  const latestReport = reportPage?.items[0];
 
   if (!kbId) {
     return (
@@ -69,7 +64,7 @@ export default function Dashboard() {
           <Card>
             <Statistic
               title="待审核"
-              value={reviews?.length ?? 0}
+              value={kbOverview?.pending_reviews ?? 0}
               prefix={<WarningOutlined />}
               valueStyle={{ color: '#faad14' }}
             />

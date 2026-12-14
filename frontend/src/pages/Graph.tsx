@@ -1,3 +1,5 @@
+import { usePagination } from '../hooks/usePagination';
+import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState } from 'react';
 import {
   Card, Table, Tag, Statistic, Row, Col, Space, Button, Modal, Empty, Input, Tabs,
@@ -8,23 +10,25 @@ import {
 import {
   useGraphStats, useGraphEntities, useGraphRelations, useEntityNeighbors,
 } from '../hooks/useGraph';
-import type { KGEntityRead } from '../api/types';
+import type { KGEntityRead, KGRelationRead } from '../api/types';
 
 export default function Graph() {
-  const kbId = localStorage.getItem('kb_curator_kb_id') || undefined;
+  const kbId = useCurrentKbId();
   const [entityTypeFilter, setEntityTypeFilter] = useState<string | undefined>();
   const [relationTypeFilter, setRelationTypeFilter] = useState<string | undefined>();
   const [selectedEntity, setSelectedEntity] = useState<string | null>(null);
   const [neighborModalOpen, setNeighborModalOpen] = useState(false);
 
   const { data: stats, isLoading: statsLoading } = useGraphStats(kbId);
+  const entityPage = usePagination();
   const { data: entities, isLoading: entitiesLoading } = useGraphEntities(kbId, {
     entity_type: entityTypeFilter,
-    limit: 100,
+    ...entityPage.params,
   });
+  const relationPage = usePagination();
   const { data: relations, isLoading: relationsLoading } = useGraphRelations(kbId, {
     relation_type: relationTypeFilter,
-    limit: 100,
+    ...relationPage.params,
   });
   const { data: neighbors, isLoading: neighborsLoading } = useEntityNeighbors(kbId, selectedEntity || undefined);
 
@@ -99,8 +103,8 @@ export default function Graph() {
       dataIndex: 'source_entity_id',
       key: 'source',
       width: 140,
-      render: (id: string) => {
-        const name = entities?.find(e => e.id === id)?.name;
+      render: (id: string, record: KGRelationRead) => {
+        const name = record.source_name;
         return name || <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{id.slice(0, 12)}...</span>;
       },
     },
@@ -116,8 +120,8 @@ export default function Graph() {
       dataIndex: 'target_entity_id',
       key: 'target',
       width: 140,
-      render: (id: string) => {
-        const name = entities?.find(e => e.id === id)?.name;
+      render: (id: string, record: KGRelationRead) => {
+        const name = record.target_name;
         return name || <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{id.slice(0, 12)}...</span>;
       },
     },
@@ -168,7 +172,7 @@ export default function Graph() {
           items={[
             {
               key: 'entities',
-              label: `实体 (${entities?.length || 0})`,
+              label: `实体 (${entities?.total || 0})`,
               children: (
                 <div>
                   <div style={{ marginBottom: 16 }}>
@@ -178,7 +182,7 @@ export default function Graph() {
                         placeholder="输入实体类型"
                         style={{ width: 200 }}
                         value={entityTypeFilter || ''}
-                        onChange={(e) => setEntityTypeFilter(e.target.value || undefined)}
+                        onChange={(e) => { entityPage.reset(); setEntityTypeFilter(e.target.value || undefined); }}
                         allowClear
                       />
                     </Space>
@@ -186,9 +190,9 @@ export default function Graph() {
                   <Table
                     rowKey="id"
                     columns={entityColumns}
-                    dataSource={entities || []}
+                    dataSource={entities?.items || []}
                     loading={entitiesLoading}
-                    pagination={{ pageSize: 20 }}
+                    pagination={entityPage.props(entities?.total)}
                     size="small"
                   />
                 </div>
@@ -196,7 +200,7 @@ export default function Graph() {
             },
             {
               key: 'relations',
-              label: `关系 (${relations?.length || 0})`,
+              label: `关系 (${relations?.total || 0})`,
               children: (
                 <div>
                   <div style={{ marginBottom: 16 }}>
@@ -206,7 +210,7 @@ export default function Graph() {
                         placeholder="输入关系类型"
                         style={{ width: 200 }}
                         value={relationTypeFilter || ''}
-                        onChange={(e) => setRelationTypeFilter(e.target.value || undefined)}
+                        onChange={(e) => { relationPage.reset(); setRelationTypeFilter(e.target.value || undefined); }}
                         allowClear
                       />
                     </Space>
@@ -214,9 +218,9 @@ export default function Graph() {
                   <Table
                     rowKey="id"
                     columns={relationColumns}
-                    dataSource={relations || []}
+                    dataSource={relations?.items || []}
                     loading={relationsLoading}
-                    pagination={{ pageSize: 20 }}
+                    pagination={relationPage.props(relations?.total)}
                     size="small"
                   />
                 </div>

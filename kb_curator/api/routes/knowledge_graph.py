@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Response, HTTPException, Query, status
 
 from kb_curator.core.logging import get_logger
 from kb_curator.models.schemas import KGEntityCreate, KGEntityRead, KGRelationCreate, KGRelationRead
@@ -44,6 +44,7 @@ def _to_datetime(value: object) -> datetime:
 @router.get("/entities", response_model=list[KGEntityRead])
 async def list_entities(
     kb_id: str,
+    response: Response,
     entity_type: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -58,7 +59,9 @@ async def list_entities(
         if entity_type:
             query += " WHERE e.entity_type = $entity_type"
             params["entity_type"] = entity_type
-        query += " RETURN e.id AS eid, e.kb_id AS ekbid, e.name AS ename, e.entity_type AS etype, e.properties AS eprops, e.entry_ids AS eentry_ids, e.confidence AS econf, e.updated_at AS eupd, COUNT { (e)--(:Entity) } AS neighbor_count SKIP $skip LIMIT $limit"
+        totals = await store.execute_query(query + " RETURN count(*) AS total", params.copy())
+        response.headers["X-Total-Count"] = str(totals[0]["total"])
+        query += " RETURN e.id AS eid, e.kb_id AS ekbid, e.name AS ename, e.entity_type AS etype, e.properties AS eprops, e.entry_ids AS eentry_ids, e.confidence AS econf, e.updated_at AS eupd, COUNT { (e)--(:Entity) } AS neighbor_count ORDER BY eid SKIP $skip LIMIT $limit"
         params["skip"] = offset
         params["limit"] = limit
 
@@ -194,6 +197,7 @@ async def delete_entity(
 @router.get("/relations", response_model=list[KGRelationRead])
 async def list_relations(
     kb_id: str,
+    response: Response,
     relation_type: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -210,11 +214,13 @@ async def list_relations(
         if relation_type:
             query += " WHERE r.relation_type = $relation_type"
             params["relation_type"] = relation_type
-        query += """ RETURN a.id AS source_id, b.id AS target_id,
+        totals = await store.execute_query(query + " RETURN count(*) AS total", params.copy())
+        response.headers["X-Total-Count"] = str(totals[0]["total"])
+        query += """ RETURN a.id AS source_id, b.id AS target_id, a.name AS source_name, b.name AS target_name,
                      r.id AS rel_id, r.relation_type AS rel_type,
                      r.properties AS rel_props, r.confidence AS rel_confidence,
                      r.updated_at AS rel_updated_at
-                     SKIP $skip LIMIT $limit"""
+                     ORDER BY rel_id SKIP $skip LIMIT $limit"""
         params["skip"] = offset
         params["limit"] = limit
 
@@ -224,6 +230,7 @@ async def list_relations(
             relations.append(KGRelationRead(
                 id=r.get("rel_id", ""),
                 kb_id=kb_id,
+                source_name=r.get("source_name"), target_name=r.get("target_name"),
                 source_entity_id=r.get("source_id", ""),
                 target_entity_id=r.get("target_id", ""),
                 relation_type=r.get("rel_type", ""),

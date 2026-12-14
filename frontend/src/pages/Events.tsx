@@ -1,4 +1,6 @@
-import { Select, Card, Empty } from 'antd';
+import { usePagination } from '../hooks/usePagination';
+import { useCurrentKbId } from '../hooks/useKnowledgeBases';
+import { Pagination, Select, Card, Empty } from 'antd';
 import { useEvents } from '../hooks/useEvents';
 import EventTimeline from '../components/EventTimeline';
 import type { ChangeType } from '../api/types';
@@ -13,9 +15,12 @@ const changeTypeOptions: { label: string; value: ChangeType }[] = [
 ];
 
 export default function Events() {
-  const kbId = localStorage.getItem('kb_curator_kb_id') || undefined;
+  const kbId = useCurrentKbId();
   const [changeType, setChangeType] = useState<ChangeType | undefined>();
-  const { data: events, isLoading } = useEvents(kbId, { change_type: changeType, limit: 50 });
+  const page = usePagination();
+  const { data: resultPage, isLoading } = useEvents(kbId, { change_type: changeType, ...page.params });
+
+  const events = resultPage?.items;
 
   if (!kbId) {
     return <Card><Empty description="请先选择知识库" style={{ marginTop: 40 }} /></Card>;
@@ -28,7 +33,7 @@ export default function Events() {
           placeholder="按变更类型过滤"
           allowClear
           style={{ width: 160 }}
-          onChange={(v) => setChangeType(v)}
+          onChange={(v) => { page.reset(); setChangeType(v); }}
           options={changeTypeOptions}
         />
       </div>
@@ -39,6 +44,7 @@ export default function Events() {
         ) : (
           <Empty description="暂无变更事件" />
         )}
+        <Pagination {...page.props(resultPage?.total)} />
       </Card>
     </div>
   );

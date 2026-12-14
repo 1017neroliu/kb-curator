@@ -1,3 +1,4 @@
+import { readPage } from './usePagination';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import apiClient from '../api/client';
 import type {
@@ -9,6 +10,12 @@ import type {
   EntryStatus,
 } from '../api/types';
 
+export function invalidateEntries(queryClient: ReturnType<typeof useQueryClient>, kbId?: string) {
+  for (const key of ['entries', 'entry', 'entryCount', 'knowledgeBase', 'graphStats', 'graphEntities', 'graphRelations']) {
+    queryClient.invalidateQueries({ queryKey: [key, kbId] });
+  }
+}
+
 export function useEntries(
   kbId: string | undefined,
   params?: { status?: EntryStatus; limit?: number; offset?: number },
@@ -16,11 +23,11 @@ export function useEntries(
   return useQuery({
     queryKey: ['entries', kbId, params],
     queryFn: async () => {
-      const { data } = await apiClient.get<KnowledgeEntryRead[]>(
+      const response = await apiClient.get<KnowledgeEntryRead[]>(
         `/knowledge-bases/${kbId}/entries`,
         { params },
       );
-      return data;
+      return readPage(response);
     },
     enabled: !!kbId,
   });
@@ -64,8 +71,7 @@ export function useCreateEntry(kbId: string | undefined) {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['entries', kbId] });
-      queryClient.invalidateQueries({ queryKey: ['entryCount', kbId] });
+      invalidateEntries(queryClient, kbId);
     },
   });
 }
@@ -81,7 +87,7 @@ export function useUpdateEntry(kbId: string | undefined) {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['entries', kbId] });
+      invalidateEntries(queryClient, kbId);
     },
   });
 }
@@ -94,8 +100,7 @@ export function useDeleteEntry(kbId: string | undefined) {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['entries', kbId] });
-      queryClient.invalidateQueries({ queryKey: ['entryCount', kbId] });
+      invalidateEntries(queryClient, kbId);
     },
   });
 }
@@ -127,7 +132,7 @@ export function useProcessEntry(kbId: string | undefined) {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['entries', kbId] });
+      invalidateEntries(queryClient, kbId);
     },
   });
 }
@@ -164,8 +169,7 @@ export function useUploadDocument(kbId: string | undefined) {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['entries', kbId] });
-      queryClient.invalidateQueries({ queryKey: ['entryCount', kbId] });
+      invalidateEntries(queryClient, kbId);
     },
   });
 }

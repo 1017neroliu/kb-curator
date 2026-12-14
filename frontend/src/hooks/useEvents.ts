@@ -1,3 +1,4 @@
+import { readPage } from './usePagination';
 import { useQuery } from '@tanstack/react-query';
 import apiClient from '../api/client';
 import type { ChangeEventRead, ChangeType } from '../api/types';
@@ -9,11 +10,11 @@ export function useEvents(
   return useQuery({
     queryKey: ['events', kbId, params],
     queryFn: async () => {
-      const { data } = await apiClient.get<ChangeEventRead[]>(
+      const response = await apiClient.get<ChangeEventRead[]>(
         `/knowledge-bases/${kbId}/events`,
         { params },
       );
-      return data;
+      return readPage(response);
     },
     enabled: !!kbId,
   });

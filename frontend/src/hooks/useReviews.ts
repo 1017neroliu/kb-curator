@@ -1,3 +1,4 @@
+import { readPage } from './usePagination';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import apiClient from '../api/client';
 import type {
@@ -15,11 +16,11 @@ export function useReviews(
   return useQuery({
     queryKey: ['reviews', kbId, params],
     queryFn: async () => {
-      const { data } = await apiClient.get<ReviewTaskRead[]>(
+      const response = await apiClient.get<ReviewTaskRead[]>(
         `/knowledge-bases/${kbId}/reviews`,
         { params },
       );
-      return data;
+      return readPage(response);
     },
     enabled: !!kbId,
   });
@@ -64,6 +65,7 @@ export function useSubmitDecision(kbId: string | undefined, taskId: string | und
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['reviews', kbId] });
+      queryClient.invalidateQueries({ queryKey: ['knowledgeBase', kbId] });
       queryClient.invalidateQueries({ queryKey: ['decisions', kbId, taskId] });
     },
   });
@@ -89,6 +91,7 @@ export function useUpdateReviewStatus(kbId: string | undefined) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['reviews', kbId] });
+      queryClient.invalidateQueries({ queryKey: ['knowledgeBase', kbId] });
     },
   });
 }

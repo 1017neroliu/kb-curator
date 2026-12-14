@@ -1,3 +1,4 @@
+import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState, useEffect, useRef } from 'react';
 import {
   Table, Button, Modal, Form, Input, Select, Switch, InputNumber, message, Popconfirm, Card, Empty, Tag, Space, Progress,
@@ -18,7 +19,7 @@ const sourceTypeLabels: Record<string, string> = {
 };
 
 export default function Sources() {
-  const kbId = localStorage.getItem('kb_curator_kb_id') || undefined;
+  const kbId = useCurrentKbId();
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editingSource, setEditingSource] = useState<DataSourceRead | null>(null);
