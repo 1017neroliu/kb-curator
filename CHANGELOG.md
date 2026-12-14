@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/).
 
+## 2026-12-14
+
+### Fixed
+- 测试使用独立内存数据库和临时目录，修复配置污染、Confluence 用例及前端 ESLint 错误。限流测试直接验证生产代码，取消真实等待。
+
 ## 2026-11-12
 
 ### Added

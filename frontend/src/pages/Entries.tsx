@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Table, Button, Space, Tag, Modal, Form, Input, Select, message, Popconfirm, Card, Upload, Tooltip, Dropdown,
+  Table, Button, Space, Tag, Modal, Form, Input, Select, message, Card, Upload, Tooltip, Dropdown,
 } from 'antd';
 import type { MenuProps } from 'antd';
 import { PlusOutlined, SearchOutlined, UploadOutlined, ThunderboltOutlined, InboxOutlined, StopOutlined, UndoOutlined, MoreOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import {
-  useEntries, useCreateEntry, useDeleteEntry, useSearchEntries, useProcessEntry, useUploadDocument, useUpdateEntry,
+  useEntries, useCreateEntry, useDeleteEntry, useProcessEntry, useUploadDocument, useUpdateEntry,
 } from '../hooks/useEntries';
 import type { KnowledgeEntryRead, EntryStatus, KnowledgeEntryCreate } from '../api/types';
 import SearchBar from '../components/SearchBar';
@@ -30,14 +30,12 @@ export default function Entries() {
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [searchMode, setSearchMode] = useState(false);
-  const [searchResults, setSearchResults] = useState<KnowledgeEntryRead[]>([]);
   const [processingEntryId, setProcessingEntryId] = useState<string | null>(null);
   const [form] = Form.useForm();
 
   const { data: entries, isLoading } = useEntries(kbId, { status: statusFilter, limit: 100 });
   const createEntry = useCreateEntry(kbId);
   const deleteEntry = useDeleteEntry(kbId);
-  const searchMutation = useSearchEntries(kbId);
   const processEntry = useProcessEntry(kbId);
   const uploadDocument = useUploadDocument(kbId);
   const updateEntry = useUpdateEntry(kbId);
@@ -72,16 +70,6 @@ export default function Entries() {
     }
   };
 
-  const handleSearch = (query: string) => {
-    searchMutation.mutate(
-      { query, top_k: 20 },
-      {
-        onSuccess: () => {
-          setSearchMode(true);
-        },
-      },
-    );
-  };
 
   const handleProcess = async (entryId: string) => {
     setProcessingEntryId(entryId);

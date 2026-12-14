@@ -1,61 +1,27 @@
-"""Unit tests for the LLM rate limiter (no litellm dependency needed)."""
+"""直接验证实际限流器，用模拟时钟代替一分钟的真实等待。"""
 
-import asyncio
-import time
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from kb_curator.services import llm
 
-class TestRateLimiter:
-    """Test the RateLimiter class in isolation (no litellm import)."""
 
-    def _make_limiter(self, rpm_limit: int = 0):
-        """Create a RateLimiter without importing the llm module."""
-        # Inline the class to avoid litellm import
-        import time as _time
+@pytest.mark.parametrize("limit", [0, 10])
+async def test_within_limit(monkeypatch, limit):
+    sleep = AsyncMock()
+    monkeypatch.setattr(llm, "asyncio", Mock(sleep=sleep))
+    limiter = llm.RateLimiter(rpm_limit=limit)
+    for _ in range(5):
+        await limiter.acquire()
+    sleep.assert_not_awaited()
 
-        class _RateLimiter:
-            def __init__(self, rpm_limit: int = 0):
-                self._rpm_limit = rpm_limit
-                self._timestamps: list[float] = []
 
-            async def acquire(self):
-                if self._rpm_limit <= 0:
-                    return
-                now = _time.monotonic()
-                cutoff = now - 60.0
-                self._timestamps = [t for t in self._timestamps if t > cutoff]
-                if len(self._timestamps) >= self._rpm_limit:
-                    wait_time = self._timestamps[0] - cutoff + 0.01
-                    await asyncio.sleep(wait_time)
-                self._timestamps.append(_time.monotonic())
-
-        return _RateLimiter(rpm_limit=rpm_limit)
-
-    def test_unlimited(self):
-        """When rpm_limit is 0, acquire returns immediately."""
-        limiter = self._make_limiter(rpm_limit=0)
-        asyncio.get_event_loop().run_until_complete(limiter.acquire())
-
-    def test_allows_within_limit(self):
-        """Requests within the limit should proceed without waiting."""
-        limiter = self._make_limiter(rpm_limit=10)
-
-        async def _run():
-            for _ in range(5):
-                await limiter.acquire()
-
-        asyncio.get_event_loop().run_until_complete(_run())
-
-    def test_blocks_over_limit(self):
-        """Requests over the limit should wait."""
-        limiter = self._make_limiter(rpm_limit=3)
-
-        async def _run():
-            start = time.monotonic()
-            for _ in range(4):
-                await limiter.acquire()
-            elapsed = time.monotonic() - start
-            assert elapsed >= 0.5
-
-        asyncio.get_event_loop().run_until_complete(_run())
+async def test_blocks_over_limit(monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr(llm, "asyncio", Mock(sleep=sleep))
+    monkeypatch.setattr(llm, "time", Mock(monotonic=Mock(side_effect=[0, 0, 10, 10, 20, 60.01])))
+    limiter = llm.RateLimiter(rpm_limit=2)
+    for _ in range(3):
+        await limiter.acquire()
+    sleep.assert_awaited_once_with(pytest.approx(40.01))

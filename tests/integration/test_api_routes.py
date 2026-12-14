@@ -188,7 +188,8 @@ class TestDataSourcesAPI:
                 "kb_id": KB_ID,
                 "name": "Confluence Wiki",
                 "source_type": "confluence",
-                "connection_config": {"url": "https://wiki.example.com"},
+                "connection_config": {"url": "https://wiki.example.com", "username": "test", "api_token": "dummy"},
+                "enabled": False,
                 "poll_interval_minutes": 30,
             },
         )

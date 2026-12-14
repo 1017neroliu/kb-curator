@@ -11,15 +11,12 @@ round-trip latency for batched operations.
 
 from __future__ import annotations
 
-import os
 import statistics
 import time
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-os.environ["KB_CURATOR_AUTH_ENABLED"] = "false"
-os.environ["KB_CURATOR_DEBUG"] = "false"
 
 from kb_curator.main import app
 

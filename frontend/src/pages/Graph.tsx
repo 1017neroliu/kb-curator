@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import {
-  Card, Table, Tag, Statistic, Row, Col, Space, Button, Modal, Descriptions, Empty, Input, Tabs,
+  Card, Table, Tag, Statistic, Row, Col, Space, Button, Modal, Empty, Input, Tabs,
 } from 'antd';
 import {
-  AppstoreOutlined, NodeIndexOutlined, ShareAltOutlined, SearchOutlined,
+  AppstoreOutlined, NodeIndexOutlined, ShareAltOutlined,
 } from '@ant-design/icons';
 import {
   useGraphStats, useGraphEntities, useGraphRelations, useEntityNeighbors,
 } from '../hooks/useGraph';
-import type { KGEntityRead, KGRelationRead } from '../api/types';
+import type { KGEntityRead } from '../api/types';
 
 export default function Graph() {
   const kbId = localStorage.getItem('kb_curator_kb_id') || undefined;

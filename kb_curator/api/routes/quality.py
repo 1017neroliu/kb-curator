@@ -24,7 +24,7 @@ router = APIRouter(prefix="/knowledge-bases/{kb_id}/quality", tags=["Quality"])
 @router.post("/inspect", response_model=QualityReportRead, status_code=status.HTTP_201_CREATED)
 async def run_inspection(
     kb_id: str,
-    inspection_type: str = Query(default="incremental", regex="^(full|incremental|targeted)$"),
+    inspection_type: str = Query(default="incremental", pattern="^(full|incremental|targeted)$"),
     entry_ids: str | None = Query(default=None, description="逗号分隔的条目 ID，仅定向巡检时使用"),
     session: Annotated[AsyncSession, Depends(get_db_session)] = None,
 ) -> QualityReportRead:

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  Table, Tag, Select, Button, Modal, Card, Descriptions, Space, Empty,
+  Table, Tag, Select, Button, Modal, Card, Descriptions, Empty,
 } from 'antd';
 import dayjs from 'dayjs';
 import { useReviews, useDecisions } from '../hooks/useReviews';

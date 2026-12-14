@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import {
-  Table, Card, Button, Tag, Descriptions, Modal, Empty, Select, message, Space, Tooltip,
+  Table, Card, Button, Tag, Descriptions, Modal, Empty, Select, message, Space,
 } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useQualityReports, useRunInspection } from '../hooks/useQuality';
 import { useEntries } from '../hooks/useEntries';
-import QualityScore, { SeverityTag } from '../components/QualityScore';
+import QualityScore from '../components/QualityScore';
 import type { QualityReportRead, QualityIssue, QualityIssueType, Severity } from '../api/types';
 
 const issueTypeLabels: Record<QualityIssueType, string> = {
@@ -47,7 +47,7 @@ export default function Quality() {
       if (inspectionType === 'targeted' && selectedEntryIds.length > 0) {
         params.entry_ids = selectedEntryIds.join(',');
       }
-      const result = await runInspection.mutateAsync(params as any);
+      const result = await runInspection.mutateAsync(params);
       message.success(`巡检完成，评分: ${result.score}`);
     } catch {
       message.error('巡检失败');

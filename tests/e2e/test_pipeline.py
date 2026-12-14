@@ -20,16 +20,12 @@ mocked at the service level.
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-# Ensure test environment
-os.environ["KB_CURATOR_AUTH_ENABLED"] = "false"
-os.environ["KB_CURATOR_DEBUG"] = "true"
 
 from kb_curator.main import app
 
