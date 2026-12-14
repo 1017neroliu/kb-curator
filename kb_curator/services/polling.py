@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import hashlib
 import json
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -19,6 +21,7 @@ from kb_curator.adapters.file_adapter import FileAdapter
 from kb_curator.adapters.jira_adapter import JiraAdapter
 from kb_curator.adapters.webpage_adapter import WebpageAdapter
 from kb_curator.adapters.wiki_adapter import WikiAdapter
+from kb_curator.core.config import get_settings
 from kb_curator.core.logging import get_logger
 from kb_curator.models.db_tables import KnowledgeEntryTable
 from kb_curator.models.schemas import ChangeType
@@ -107,17 +110,38 @@ async def _known_documents(session: AsyncSession, kb_id: str, source_id: str):
 _locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
+@asynccontextmanager
+async def _source_lock(kb_id: str, source_id: str):
+    # API 和调度进程共享同一把锁。等待期间不阻塞事件循环。
+    directory = get_settings().data_dir / "poll-locks"
+    directory.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(json.dumps([kb_id, source_id]).encode()).hexdigest()
+    with (directory / key).open("a") as handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                await asyncio.sleep(0.25)
+        yield
+
+
 async def poll_data_source(
-    session: AsyncSession, source: Any, classifier: Any | None = None, create_entries: bool = False
+    session: AsyncSession,
+    source: Any,
+    classifier: Any | None = None,
+    create_entries: bool = False,
+    *,
+    progress=None,
 ) -> PollResult:
     """按来源文档更新条目，抽取失败的条目下次直接重试。"""
     lock = _locks.setdefault(source.id, asyncio.Lock())
-    async with lock:
+    async with lock, _source_lock(source.kb_id, source.id):
         await session.refresh(source)
-        return await _poll(session, source, classifier, create_entries)
+        return await _poll(session, source, classifier, create_entries, progress)
 
 
-async def _poll(session, source, classifier, create_entries) -> PollResult:
+async def _poll(session, source, classifier, create_entries, progress) -> PollResult:
     source_id, kb_id = source.id, source.kb_id
     started = datetime.utcnow()
     result = PollResult()
@@ -202,12 +226,17 @@ async def _poll(session, source, classifier, create_entries) -> PollResult:
             retry.add(doc)
 
         if create_entries:
-            for doc in sorted(retry):
+            if progress:
+                await progress(0, len(retry))
+            for done, doc in enumerate(sorted(retry), 1):
                 entry = await get_entry(session, ids[doc])
                 if entry and entry.status == "active":
                     summary = await process_entry(session, entry)
                     if not summary["processed"]:
                         result.errors.append(f"条目 {entry.id} 处理未完成")
+
+                if progress:
+                    await progress(done, len(retry))
 
         # 使用本次扫描结果生成指纹，避免重新下载整批文档。
         fingerprint = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()[:32]

@@ -1,3 +1,4 @@
+import { useSubmitTask } from '../hooks/useTasks';
 import { usePagination } from '../hooks/usePagination';
 import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState } from 'react';
@@ -9,7 +10,7 @@ import type { MenuProps } from 'antd';
 import { PlusOutlined, SearchOutlined, UploadOutlined, ThunderboltOutlined, InboxOutlined, StopOutlined, UndoOutlined, MoreOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import {
-  useEntries, useCreateEntry, useDeleteEntry, useProcessEntry, useUploadDocument, useUpdateEntry,
+  useEntries, useCreateEntry, useDeleteEntry, useUploadDocument, useUpdateEntry,
 } from '../hooks/useEntries';
 import type { KnowledgeEntryRead, EntryStatus, KnowledgeEntryCreate } from '../api/types';
 import SearchBar from '../components/SearchBar';
@@ -32,14 +33,14 @@ export default function Entries() {
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [searchMode, setSearchMode] = useState(false);
-  const [processingEntryId, setProcessingEntryId] = useState<string | null>(null);
   const [form] = Form.useForm();
 
   const page = usePagination();
   const { data: resultPage, isLoading } = useEntries(kbId, { status: statusFilter, ...page.params });
   const createEntry = useCreateEntry(kbId);
   const deleteEntry = useDeleteEntry(kbId);
-  const processEntry = useProcessEntry(kbId);
+  const processEntry = useSubmitTask(kbId);
+  const processingEntryId = processEntry.isPending && processEntry.variables?.kind === 'entry' ? processEntry.variables.target_id : null;
   const uploadDocument = useUploadDocument(kbId);
   const updateEntry = useUpdateEntry(kbId);
 
@@ -77,20 +78,8 @@ export default function Entries() {
   };
 
 
-  const handleProcess = async (entryId: string) => {
-    setProcessingEntryId(entryId);
-    try {
-      const result = await processEntry.mutateAsync(entryId);
-      if (result.status !== 'processed') {
-        message.warning(result.status === 'partial' ? '部分处理失败，请重试' : '处理失败，请重试');
-        return;
-      }
-      message.success(`处理完成：${result.chunks} 个分块，${result.entities} 个实体，${result.relations} 个关系`);
-    } catch {
-      message.error('处理失败');
-    } finally {
-      setProcessingEntryId(null);
-    }
+  const handleProcess = (entryId: string) => {
+    processEntry.mutate({ kind: 'entry', target_id: entryId });
   };
 
   const handleUpload = async (file: File) => {
@@ -218,15 +207,15 @@ export default function Entries() {
           <Space size={8}>
             {!isProcessed(record) ? (
               <Tooltip title="处理条目：提取知识分块、实体和关系">
-                <Button size="small" type="primary" icon={<ThunderboltOutlined />} loading={processingEntryId === record.id} onClick={() => handleProcess(record.id)}>处理</Button>
+                <Button size="small" type="primary" icon={<ThunderboltOutlined />} disabled={record.status !== 'active'} loading={processingEntryId === record.id} onClick={() => handleProcess(record.id)}>处理</Button>
               </Tooltip>
             ) : !hasExtractionResults(record) ? (
               <Tooltip title="上次抽取结果为空，点击重新处理">
-                <Button size="small" type="primary" icon={<ThunderboltOutlined />} loading={processingEntryId === record.id} onClick={() => handleProcess(record.id)}>重新处理</Button>
+                <Button size="small" type="primary" icon={<ThunderboltOutlined />} disabled={record.status !== 'active'} loading={processingEntryId === record.id} onClick={() => handleProcess(record.id)}>重新处理</Button>
               </Tooltip>
             ) : (
               <Tooltip title="重新抽取知识（覆盖已有结果）">
-                <Button size="small" icon={<ThunderboltOutlined />} loading={processingEntryId === record.id} onClick={() => handleProcess(record.id)}>重新处理</Button>
+                <Button size="small" icon={<ThunderboltOutlined />} disabled={record.status !== 'active'} loading={processingEntryId === record.id} onClick={() => handleProcess(record.id)}>重新处理</Button>
               </Tooltip>
             )}
             <Dropdown menu={{ items: menuItems, onClick: handleMenuClick }} trigger={['click']}>

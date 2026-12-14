@@ -16,6 +16,7 @@ from kb_curator.models.db_tables import (
     DataSourceTable,
     EntrySearchStats,
     KnowledgeBaseTable,
+    ProcessingTask,
     KnowledgeEntryTable,
     ReviewTaskTable,
 )
@@ -114,6 +115,13 @@ async def delete_knowledge_base(
         )
         from kb_curator.services.vector_store import reset_vector_stores
 
+        active = await session.scalar(
+            select(ProcessingTask.id).where(
+                ProcessingTask.kb_id == kb_id, ProcessingTask.status == "running"
+            )
+        )
+        if active:
+            raise HTTPException(status_code=409, detail="请等待运行中的任务完成")
         # Get review task IDs for this kb_id (needed to delete decisions)
         result = await session.execute(
             sa_select(ReviewTaskTable.id).where(ReviewTaskTable.kb_id == kb_id)
@@ -132,7 +140,7 @@ async def delete_knowledge_base(
         await session.execute(sa_delete(ConflictTable).where(ConflictTable.kb_id == kb_id))
         # Change events
         await session.execute(sa_delete(ChangeEventTable).where(ChangeEventTable.kb_id == kb_id))
-        for model in (EntrySearchStats, KnowledgeBaseTable):
+        for model in (ProcessingTask, EntrySearchStats, KnowledgeBaseTable):
             await session.execute(sa_delete(model).where(model.kb_id == kb_id))
         # Knowledge entries
         await session.execute(
@@ -155,6 +163,8 @@ async def delete_knowledge_base(
 
         log.info("kb_deleted", kb_id=kb_id)
         return {"status": "deleted", "kb_id": kb_id}
+    except HTTPException:
+        raise
     except Exception as e:
         log.error("delete_kb_failed", error=str(e))
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))

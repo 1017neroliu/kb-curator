@@ -12,6 +12,7 @@ const Events = lazy(() => import('./pages/Events'));
 const Sources = lazy(() => import('./pages/Sources'));
 const Quality = lazy(() => import('./pages/Quality'));
 const Graph = lazy(() => import('./pages/Graph'));
+const Tasks = lazy(() => import('./pages/Tasks'));
 const QA = lazy(() => import('./pages/QA'));
 
 export default function App() {
@@ -29,6 +30,7 @@ export default function App() {
               <Route path="/sources" element={<Sources />} />
               <Route path="/quality" element={<Quality />} />
               <Route path="/graph" element={<Graph />} />
+              <Route path="/tasks" element={<Tasks />} />
               <Route path="/qa" element={<QA />} />
             </Route>
           </Routes>

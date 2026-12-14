@@ -1,3 +1,4 @@
+import { useSubmitTask } from '../hooks/useTasks';
 import { invalidateEntries } from '../hooks/useEntries';
 import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState, useEffect, useRef } from 'react';
@@ -7,7 +8,7 @@ import {
 import { PlusOutlined, SyncOutlined, LoadingOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useQueryClient } from '@tanstack/react-query';
-import { useSources, useCreateSource, useUpdateSource, useDeleteSource, usePollSources } from '../hooks/useSources';
+import { useSources, useCreateSource, useUpdateSource, useDeleteSource } from '../hooks/useSources';
 import type { DataSourceRead, SourceType } from '../api/types';
 
 const sourceTypeLabels: Record<string, string> = {
@@ -32,7 +33,7 @@ export default function Sources() {
   const createSource = useCreateSource(kbId);
   const updateSource = useUpdateSource(kbId);
   const deleteSource = useDeleteSource(kbId);
-  const pollSources = usePollSources(kbId);
+  const pollSources = useSubmitTask(kbId);
 
   // Watch source_type in create form for conditional config fields
   const createSourceType = Form.useWatch('source_type', createForm);
@@ -185,20 +186,6 @@ export default function Sources() {
     }
   };
 
-  const handlePoll = async () => {
-    try {
-      const result = await pollSources.mutateAsync();
-      const summary = `轮询 ${result.sources_polled} 个数据源，新增 ${result.entries_created} 条，更新 ${result.entries_updated} 条`;
-      if (result.errors.length) {
-        message.warning(`${summary}，${result.errors.length} 个错误。${result.errors[0]}`);
-      } else {
-        message.success(summary);
-      }
-    } catch {
-      message.error('轮询失败');
-    }
-  };
-
   const columns = [
     {
       title: '名称',
@@ -322,9 +309,11 @@ export default function Sources() {
     {
       title: '操作',
       key: 'action',
-      width: 140,
+      width: 190,
       render: (_: unknown, record: DataSourceRead) => (
         <Space>
+          <Button size="small" disabled={!record.enabled || record.scan_status === 'scanning' || pollSources.isPending}
+            onClick={() => pollSources.mutate({ kind: 'source', target_id: record.id })}>同步</Button>
           <Button
             size="small"
             onClick={() => {
@@ -348,7 +337,7 @@ export default function Sources() {
       <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
         <Button
           icon={<SyncOutlined spin={pollSources.isPending} />}
-          onClick={handlePoll}
+          onClick={() => pollSources.mutate({ kind: 'all' })}
           loading={pollSources.isPending}
         >
           轮询全部
@@ -361,6 +350,7 @@ export default function Sources() {
       <Table
         rowKey="id"
         columns={columns}
+        scroll={{ x: 1180 }}
         dataSource={sources}
         loading={isLoading}
         pagination={{ pageSize: 20 }}

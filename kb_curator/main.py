@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
@@ -19,6 +20,7 @@ from kb_curator.api.routes import (
     reviews,
     sources,
     system,
+    tasks,
 )
 from kb_curator.core.config import get_settings
 from kb_curator.core.logging import configure_logging
@@ -37,7 +39,14 @@ async def lifespan(app: FastAPI):
     from kb_curator.services.db import init_db
     await init_db()
 
-    yield
+    from kb_curator.services.tasks import run_worker
+    worker = asyncio.create_task(run_worker())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
 
     # Cleanup
     try:
@@ -114,6 +123,7 @@ def create_app() -> FastAPI:
     )
 
     # Register routers
+    app.include_router(tasks.router, prefix="/api/v1")
     app.include_router(system.router, prefix="/api/v1")
     app.include_router(auth.router, prefix="/api/v1")
     app.include_router(knowledge_bases.router, prefix="/api/v1")

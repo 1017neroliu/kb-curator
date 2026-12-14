@@ -381,7 +381,7 @@ async def list_decisions_for_task(session: AsyncSession, task_id: str) -> Sequen
 # Data Source
 # ============================================================
 
-async def create_data_source(session: AsyncSession, **kwargs: Any) -> DataSourceTable:
+async def create_data_source(session: AsyncSession, *, commit: bool = True, **kwargs: Any) -> DataSourceTable:
     """Create a new data source."""
     source = DataSourceTable(
         id=kwargs.get("id", uuid4().hex),
@@ -393,7 +393,10 @@ async def create_data_source(session: AsyncSession, **kwargs: Any) -> DataSource
         enabled=kwargs.get("enabled", True),
     )
     session.add(source)
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     await session.refresh(source)
     log.info("data_source_created", source_id=source.id, kb_id=source.kb_id,
              source_type=source.source_type)

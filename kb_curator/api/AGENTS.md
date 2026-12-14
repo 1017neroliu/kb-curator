@@ -17,7 +17,7 @@
 | `routes/knowledge_graph.py` | `/knowledge-bases/{kb_id}/graph` (实体/关系/统计) |
 | `routes/agent.py` | `/agent` (Agent 触发/恢复/状态) |
 
-## API 路由 (11 组, ~40 端点)
+## API 路由
 
 - `/system` — 健康检查
 - `/auth` — Token 认证 (JWT 签发)
@@ -29,11 +29,12 @@
 - `/knowledge-bases/{kb_id}/reviews` — 审核任务 CRUD + 决策提交
 - `/knowledge-bases/{kb_id}/quality` — 质量巡检
 - `/knowledge-bases/{kb_id}/graph` — 知识图谱查询 (实体/关系/统计)
+- `/knowledge-bases/{kb_id}/tasks` — 后台处理队列、任务详情、计数和重试
 - `/agent` — Agent 触发/恢复
 
 ## sources.py 特殊逻辑
 
-- `POST /knowledge-bases/{kb_id}/sources` — 创建数据源后自动触发初始扫描（调用 `poll_data_source(create_entries=True)`）
+- `POST /knowledge-bases/{kb_id}/sources` — 已启用的源和首次扫描任务同一事务提交，由后台执行器调用 `poll_data_source(create_entries=True)`
 - `POST /knowledge-bases/{kb_id}/sources/poll` — 手动轮询所有 enabled 数据源
 
 ## 认证

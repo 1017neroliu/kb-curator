@@ -1,0 +1,75 @@
+.jobs {
+  font-variant-numeric: tabular-nums;
+}
+.jobs-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 22px;
+  gap: 16px;
+}
+.jobs h1 {
+  font-size: 24px;
+  margin: 0 0 5px;
+  color: #132843;
+}
+.jobs-filter {
+  display: flex;
+  gap: 20px;
+  padding: 0 20px;
+  overflow: auto;
+}
+.jobs-filter button,
+.job-title {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.jobs-filter button {
+  color: #52637a;
+  white-space: nowrap;
+  padding: 18px 3px;
+  border-bottom: 3px solid transparent;
+}
+.jobs-filter button[aria-pressed='true'] {
+  color: #115fcf;
+  border-color: currentColor;
+}
+.jobs-filter strong {
+  margin-left: 5px;
+  font-size: 17px;
+}
+.jobs-filter button:hover,
+.job-title:hover {
+  color: #0958d9;
+}
+.job-title {
+  color: #185db4;
+  text-align: left;
+  max-width: 165px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.job-kind {
+  color: #66778c;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.job-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.job-progress .ant-progress {
+  flex: 1;
+  min-width: 35px;
+}
+.jobs .ant-table-pagination {
+  padding-inline: 16px;
+}

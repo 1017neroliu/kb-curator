@@ -1,3 +1,4 @@
+import { useTaskSummary } from '../hooks/useTasks';
 import { useState } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { Layout, Menu, Select, Typography, Space, theme, Button, Modal, Input, App } from 'antd';
@@ -5,6 +6,7 @@ import {
   DashboardOutlined,
   FileTextOutlined,
   AuditOutlined,
+  ScheduleOutlined,
   SwapOutlined,
   DatabaseOutlined,
   SafetyCertificateOutlined,
@@ -40,6 +42,8 @@ export default function MainLayout() {
   const { data: kbList } = useKnowledgeBases();
   const createKb = useCreateKnowledgeBase();
   const [currentKbId, selectKb] = useState(() => localStorage.getItem('kb_curator_kb_id') || '');
+  const { active } = useTaskSummary(currentKbId);
+  const items = [...menuItems, { key: '/tasks', icon: <ScheduleOutlined />, label: active ? `任务中心 (${active})` : '任务中心' }];
   const setCurrentKbId = (id?: string) => {
     if (id) localStorage.setItem('kb_curator_kb_id', id);
     else localStorage.removeItem('kb_curator_kb_id');
@@ -75,7 +79,7 @@ export default function MainLayout() {
           theme="dark"
           mode="inline"
           selectedKeys={[location.pathname]}
-          items={menuItems}
+          items={items}
           onClick={({ key }) => navigate(key)}
         />
       </Sider>

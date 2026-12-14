@@ -117,26 +117,6 @@ export function useSearchEntries(kbId: string | undefined) {
   });
 }
 
-export function useProcessEntry(kbId: string | undefined) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (entryId: string) => {
-      const { data } = await apiClient.post<{
-        entry_id: string;
-        status: string;
-        chunks: number;
-        entities: number;
-        relations: number;
-        errors: string[];
-      }>(`/knowledge-bases/${kbId}/entries/${entryId}/process`);
-      return data;
-    },
-    onSuccess: () => {
-      invalidateEntries(queryClient, kbId);
-    },
-  });
-}
-
 export interface UploadResult {
   entry_id: string;
   title: string;

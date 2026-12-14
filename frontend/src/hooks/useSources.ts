@@ -42,6 +42,8 @@ export function useCreateSource(kbId: string | undefined) {
       return data;
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['taskSummary', kbId] });
+      queryClient.invalidateQueries({ queryKey: ['tasks', kbId] });
       invalidateEntries(queryClient, kbId);
       queryClient.invalidateQueries({ queryKey: ['events', kbId] });
       queryClient.invalidateQueries({ queryKey: ['sources', kbId] });
@@ -77,27 +79,6 @@ export function useDeleteSource(kbId: string | undefined) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sources', kbId] });
       queryClient.invalidateQueries({ queryKey: ['knowledgeBase', kbId] });
-    },
-  });
-}
-
-export function usePollSources(kbId: string | undefined) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async () => {
-      const { data } = await apiClient.post<{
-        kb_id: string;
-        sources_polled: number;
-        entries_created: number;
-        entries_updated: number;
-        errors: string[];
-      }>(`/knowledge-bases/${kbId}/sources/poll`);
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['sources', kbId] });
-      invalidateEntries(queryClient, kbId);
-      queryClient.invalidateQueries({ queryKey: ['events', kbId] });
     },
   });
 }
