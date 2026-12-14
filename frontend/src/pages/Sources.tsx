@@ -1,7 +1,8 @@
+import { invalidateEntries } from '../hooks/useEntries';
 import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState, useEffect, useRef } from 'react';
 import {
-  Table, Button, Modal, Form, Input, Select, Switch, InputNumber, message, Popconfirm, Card, Empty, Tag, Space, Progress,
+  Table, Button, Modal, Form, Input, Select, Switch, InputNumber, message, Popconfirm, Card, Empty, Tag, Space,
 } from 'antd';
 import { PlusOutlined, SyncOutlined, LoadingOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -36,30 +37,15 @@ export default function Sources() {
   // Watch source_type in create form for conditional config fields
   const createSourceType = Form.useWatch('source_type', createForm);
 
-  // Auto-refresh sources list while any source is scanning
-  const refreshTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const hasScanning = (sources ?? []).some((s) => s.scan_status === 'scanning');
-
+  const wasScanning = useRef(false);
+  const scanning = sources?.some(s => s.scan_status === 'scanning') ?? false;
   useEffect(() => {
-    if (hasScanning) {
-      if (!refreshTimerRef.current) {
-        refreshTimerRef.current = setInterval(() => {
-          queryClient.invalidateQueries({ queryKey: ['sources', kbId] });
-        }, 3000);
-      }
-    } else {
-      if (refreshTimerRef.current) {
-        clearInterval(refreshTimerRef.current);
-        refreshTimerRef.current = null;
-      }
+    if (wasScanning.current && !scanning) {
+      invalidateEntries(queryClient, kbId);
+      queryClient.invalidateQueries({ queryKey: ['events', kbId] });
     }
-    return () => {
-      if (refreshTimerRef.current) {
-        clearInterval(refreshTimerRef.current);
-        refreshTimerRef.current = null;
-      }
-    };
-  }, [hasScanning, kbId, queryClient]);
+    wasScanning.current = scanning;
+  }, [scanning, kbId, queryClient]);
 
   if (!kbId) {
     return <Card><Empty description="请先选择知识库" style={{ marginTop: 40 }} /></Card>;
@@ -202,9 +188,11 @@ export default function Sources() {
   const handlePoll = async () => {
     try {
       const result = await pollSources.mutateAsync();
-      message.success(`轮询完成：${result.sources_polled} 个数据源，新建 ${result.entries_created} 个条目`);
-      if (result.errors && result.errors.length > 0) {
-        message.warning(`${result.errors.length} 个错误`);
+      const summary = `轮询 ${result.sources_polled} 个数据源，新增 ${result.entries_created} 条，更新 ${result.entries_updated} 条`;
+      if (result.errors.length) {
+        message.warning(`${summary}，${result.errors.length} 个错误。${result.errors[0]}`);
+      } else {
+        message.success(summary);
       }
     } catch {
       message.error('轮询失败');
@@ -286,10 +274,10 @@ export default function Sources() {
                 <LoadingOutlined spin style={{ color: '#1677ff' }} />
                 <span style={{ fontSize: 12, color: '#1677ff' }}>扫描中</span>
               </Space>
-              <Progress percent={99} size="small" status="active" showInfo={false} />
             </Space>
           );
         }
+        if (status === 'partial') return <Tag color="orange">部分失败</Tag>;
         if (status === 'completed') {
           return (
             <Space size={4}>

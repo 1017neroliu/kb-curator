@@ -116,15 +116,12 @@ class FileAdapter(BaseDocumentSource):
             try:
                 doc_id = self._get_document_id(file_path)
                 current_files.add(doc_id)
+                stat = file_path.stat()
+                modified_at = datetime.utcfromtimestamp(stat.st_mtime)
+                if since and doc_id in known and modified_at <= since:
+                    continue
                 content = file_path.read_text(encoding=self.encoding, errors="ignore")
                 content_hash = await self.compute_content_hash(content)
-                stat = file_path.stat()
-                modified_at = datetime.fromtimestamp(stat.st_mtime)
-
-                # Check if modified since the given time
-                if since and modified_at <= since:
-                    continue
-
                 previous_hash = known.get(doc_id)
 
                 if previous_hash is None:
@@ -171,6 +168,7 @@ class FileAdapter(BaseDocumentSource):
                     log.info("file_modified", document_id=doc_id, path=str(file_path))
 
             except Exception as e:
+                self.poll_errors.append(f"文件读取失败 {file_path.name}")
                 log.error("file_poll_error", file=str(file_path), error=str(e))
 
         # Check for deleted files (in known_documents but not in current files)

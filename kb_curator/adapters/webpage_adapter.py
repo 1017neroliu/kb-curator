@@ -286,20 +286,17 @@ class WebpageAdapter(HttpAdapterMixin, BaseDocumentSource):
         """Re-scrape all URLs and detect changes by comparing content hashes."""
         known = known_documents or {}
         changes: list[DocumentChange] = []
-        documents = await self.list_documents()
         current_ids: set[str] = set()
-
-        for doc in documents:
-            current_ids.add(doc.document_id)
-            previous_hash = known.get(doc.document_id)
-
-            # Fetch actual content for hash comparison
-            try:
-                content = await self.get_content(doc.document_id)
-                content_hash = await self.compute_content_hash(content)
-            except Exception as e:
-                log.warning("webpage_content_fetch_failed", doc_id=doc.document_id, error=str(e))
+        for url in await self._discover_urls():
+            doc_id = self._url_to_doc_id(url)
+            current_ids.add(doc_id)
+            previous_hash = known.get(doc_id)
+            html = await self._fetch_page(url)
+            if html is None:
+                self.poll_errors.append(f"网页获取失败 {doc_id}")
                 continue
+            title, content = self._extract_main_content(html, url)
+            content_hash = await self.compute_content_hash(content)
 
             if previous_hash is None:
                 change_type = ChangeType.NEW_INFO
@@ -310,15 +307,15 @@ class WebpageAdapter(HttpAdapterMixin, BaseDocumentSource):
 
             changes.append(
                 DocumentChange(
-                    document_id=doc.document_id,
-                    title=doc.title,
+                    document_id=doc_id,
+                    title=title,
                     content_before=None,
                     content_after=content,
                     change_type=change_type,
-                    source_url=doc.source_url,
+                    source_url=url,
                     fingerprint_before=previous_hash,
                     fingerprint_after=content_hash,
-                    metadata={"url": doc.source_url},
+                    metadata={"url": url},
                 )
             )
 

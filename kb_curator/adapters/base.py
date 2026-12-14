@@ -63,6 +63,7 @@ class BaseDocumentSource(ABC):
     """
 
     def __init__(self, source_id: str, kb_id: str, connection_config: dict[str, Any]) -> None:
+        self.poll_errors: list[str] = []
         self.source_id = source_id
         self.kb_id = kb_id
         self.connection_config = connection_config

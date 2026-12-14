@@ -3,31 +3,37 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from weakref import WeakValueDictionary
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kb_curator.adapters.base import BaseDocumentSource, DocumentChange
 from kb_curator.adapters.confluence_adapter import ConfluenceAdapter
 from kb_curator.adapters.file_adapter import FileAdapter
 from kb_curator.adapters.jira_adapter import JiraAdapter
 from kb_curator.adapters.webpage_adapter import WebpageAdapter
 from kb_curator.adapters.wiki_adapter import WikiAdapter
-from kb_curator.adapters.base import BaseDocumentSource, DocumentChange
-from kb_curator.core.config import get_settings
 from kb_curator.core.logging import get_logger
 from kb_curator.models.db_tables import KnowledgeEntryTable
 from kb_curator.models.schemas import ChangeType
+from kb_curator.services.change_classifier import get_change_classifier
 from kb_curator.services.crud import (
     create_change_event,
     create_entry,
+    get_data_source,
+    get_entry,
     list_data_sources,
     update_data_source,
+    update_entry,
 )
-from kb_curator.services.db import get_session
-from kb_curator.services.change_classifier import get_change_classifier
+from kb_curator.services.db import get_session_factory
+from kb_curator.services.processing import process_entry
 
 log = get_logger(__name__)
 
@@ -63,116 +69,98 @@ def create_adapter(
         raise ValueError(f"Unsupported source type: {source_type}")
 
 
-async def _build_known_documents(
-    session: AsyncSession,
-    kb_id: str,
-    source_id: str,
-) -> dict[str, str]:
-    """Build a mapping of document_id -> content_hash from existing entries.
+@dataclass
+class PollResult:
+    changes: list[DocumentChange] = field(default_factory=list)
+    created: int = 0
+    updated: int = 0
+    errors: list[str] = field(default_factory=list)
 
-    This is used to deduplicate: if a file was already ingested with the same
-    content hash, we skip it on the next poll.
-    """
-    stmt = (
-        select(KnowledgeEntryTable)
-        .where(KnowledgeEntryTable.kb_id == kb_id)
-        .where(KnowledgeEntryTable.source_id == source_id)
+
+async def _known_documents(session: AsyncSession, kb_id: str, source_id: str):
+    """只读取同步所需字段。历史重复条目优先选最近创建的记录。"""
+    model = KnowledgeEntryTable
+    rows = await session.execute(
+        select(model.id, model.title, model.metadata_json)
+        .where(model.kb_id == kb_id, model.source_id == source_id)
+        .order_by(model.created_at.desc(), model.id.desc())
     )
-    result = await session.execute(stmt)
-    entries = result.scalars().all()
-
-    known: dict[str, str] = {}
-    for entry in entries:
-        meta_raw = entry.metadata_json
+    ids, hashes, retry = {}, {}, set()
+    for row in rows:
         try:
-            meta = json.loads(meta_raw) if isinstance(meta_raw, str) else (meta_raw or {})
-        except (json.JSONDecodeError, TypeError):
-            meta = {}
-        # Use fingerprint_after (content hash) stored at ingestion time
+            meta = json.loads(row.metadata_json or "{}")
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(meta, dict):
+            continue
+        doc = meta.get("document_id") or row.title
         fingerprint = meta.get("fingerprint_after")
-        # Prefer document_id stored in metadata (matches FileAdapter doc IDs)
-        doc_id = meta.get("document_id") or entry.title
-        if fingerprint and doc_id:
-            known[doc_id] = fingerprint
-    return known
+        if not doc or doc in ids or not fingerprint:
+            continue
+        ids[doc] = row.id
+        hashes[doc] = fingerprint
+        if meta.get("processing_status") in ("pending", "failed", "partial"):
+            retry.add(doc)
+    return ids, hashes, retry
+
+
+_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
 async def poll_data_source(
-    session: AsyncSession,
-    source: Any,
-    classifier: Any | None = None,
-    create_entries: bool = False,
-) -> list[DocumentChange]:
-    """Poll a single data source for changes.
+    session: AsyncSession, source: Any, classifier: Any | None = None, create_entries: bool = False
+) -> PollResult:
+    """按来源文档更新条目，抽取失败的条目下次直接重试。"""
+    lock = _locks.setdefault(source.id, asyncio.Lock())
+    async with lock:
+        await session.refresh(source)
+        return await _poll(session, source, classifier, create_entries)
 
-    Args:
-        session: Database session.
-        source: DataSourceTable instance.
-        classifier: Optional change classifier.
-        create_entries: If True, create knowledge entries from detected changes
-            and run the extraction pipeline.
 
-    Returns:
-        List of detected changes.
-    """
+async def _poll(session, source, classifier, create_entries) -> PollResult:
+    source_id, kb_id = source.id, source.kb_id
+    started = datetime.utcnow()
+    result = PollResult()
+    adapter = None
     try:
-        # Parse connection config
-        config = json.loads(source.connection_config) if isinstance(source.connection_config, str) else source.connection_config
-
-        # Create adapter
-        adapter = create_adapter(
-            source_type=source.source_type,
-            source_id=source.id,
-            kb_id=source.kb_id,
-            connection_config=config,
+        config = (
+            json.loads(source.connection_config)
+            if isinstance(source.connection_config, str)
+            else source.connection_config
         )
-
-        # Check health first
+        adapter = create_adapter(source.source_type, source_id, kb_id, config)
         if not await adapter.health_check():
-            log.warning("source_unhealthy", source_id=source.id)
-            return []
-
-        # Build known documents for deduplication
-        known_documents = await _build_known_documents(session, source.kb_id, source.id)
-
-        # Poll for changes
-        changes = await adapter.poll(
-            since=source.last_polled_at,
-            known_documents=known_documents,
-        )
-
-        if not changes:
-            log.info("no_changes_detected", source_id=source.id)
-            # Still update polling timestamp
-            fingerprint = await adapter.compute_fingerprint()
-            await update_data_source(
-                session,
-                source.id,
-                last_polled_at=datetime.utcnow(),
-                last_fingerprint=fingerprint,
-            )
-            return []
-
-        # Classify changes using LLM if classifier provided
-        if classifier:
-            for change in changes:
+            raise RuntimeError("数据源健康检查失败")
+        ids, hashes, retry = await _known_documents(session, kb_id, source_id)
+        result.changes = await adapter.poll(since=source.last_polled_at, known_documents=hashes)
+        result.errors.extend(adapter.poll_errors)
+        for change in result.changes:
+            doc = change.document_id
+            if change.fingerprint_after and hashes.get(doc) == change.fingerprint_after:
+                continue
+            entry = await get_entry(session, ids[doc]) if doc in ids else None
+            if entry is not None:
+                change.content_before = entry.content
+            if classifier:
                 try:
-                    result = await classifier.classify(
+                    classification = await classifier.classify(
                         title=change.title,
                         content_before=change.content_before,
                         content_after=change.content_after or "",
                     )
-                    change.change_type = result.change_type
-                except Exception as e:
-                    log.error("classification_failed", error=str(e))
-
-        # Save changes to database
-        for change in changes:
+                    change.change_type = classification.change_type
+                except Exception as exc:
+                    log.warning("classification_failed", error=str(exc))
+            kind = (
+                change.change_type.value
+                if isinstance(change.change_type, ChangeType)
+                else change.change_type
+            )
             await create_change_event(
                 session,
-                kb_id=source.kb_id,
-                source_id=source.id,
-                change_type=change.change_type.value if isinstance(change.change_type, ChangeType) else change.change_type,
+                kb_id=kb_id,
+                source_id=source_id,
+                change_type=kind,
                 title=change.title,
                 content_before=change.content_before,
                 content_after=change.content_after,
@@ -180,152 +168,109 @@ async def poll_data_source(
                 fingerprint_after=change.fingerprint_after,
                 metadata=change.metadata,
             )
-
-        # Create entries and run extraction if requested
-        if create_entries:
-            from kb_curator.services.knowledge_extractor import create_extractor
-
-            for change in changes:
-                content = change.content_after or change.content_before
-                if not content:
-                    continue
-
+            if not create_entries or not change.content_after:
+                continue
+            change.fingerprint_after = (
+                change.fingerprint_after or await adapter.compute_content_hash(change.content_after)
+            )
+            meta = (json.loads(entry.metadata_json or "{}") or {}) if entry else {}
+            meta.update(
+                document_id=doc,
+                fingerprint_after=change.fingerprint_after,
+                change_type=kind,
+                processed=False,
+                processing_status="pending",
+                extraction_summary={},
+            )
+            meta.pop("processed_at", None)
+            fields = dict(
+                title=change.title,
+                content=change.content_after,
+                source_url=change.source_url,
+                metadata=meta,
+            )
+            if entry:
+                await update_entry(session, entry.id, **fields)
+                result.updated += 1
+            else:
                 entry = await create_entry(
-                    session,
-                    kb_id=source.kb_id,
-                    title=change.title,
-                    content=content,
-                    source_id=source.id,
-                    source_url=change.source_url,
-                    tags=["polled"],
-                    metadata={
-                        "change_type": change.change_type.value if hasattr(change.change_type, 'value') else str(change.change_type),
-                        "fingerprint_after": change.fingerprint_after,
-                        "document_id": change.document_id,
-                        "processed": True,
-                        "extraction_summary": {},
-                    },
+                    session, kb_id=kb_id, source_id=source_id, tags=["polled"], **fields
                 )
+                result.created += 1
+            ids[doc] = entry.id
+            hashes[doc] = change.fingerprint_after
+            retry.add(doc)
 
-                # Run extraction pipeline
-                try:
-                    extractor = create_extractor(kb_id=source.kb_id, source_id=source.id)
-                    extraction = await extractor.extract_and_store(
-                        text=content,
-                        entry_id=entry.id,
-                    )
-                    # Update entry with extraction results
-                    from kb_curator.services.crud import update_entry
-                    await update_entry(
-                        session,
-                        entry.id,
-                        metadata={
-                            "change_type": change.change_type.value if hasattr(change.change_type, 'value') else str(change.change_type),
-                            "fingerprint_after": change.fingerprint_after,
-                            "document_id": change.document_id,
-                            "processed": True,
-                            "extraction_summary": {
-                                "entities": len(extraction.entities),
-                                "relations": len(extraction.relations),
-                                "chunks": len(extraction.text_chunks),
-                            },
-                        },
-                    )
-                except Exception as e:
-                    log.error("extraction_failed", entry_id=entry.id, error=str(e))
+        if create_entries:
+            for doc in sorted(retry):
+                entry = await get_entry(session, ids[doc])
+                if entry and entry.status == "active":
+                    summary = await process_entry(session, entry)
+                    if not summary["processed"]:
+                        result.errors.append(f"条目 {entry.id} 处理未完成")
 
-        # Update source polling timestamp and fingerprint
-        fingerprint = await adapter.compute_fingerprint()
-        await update_data_source(
-            session,
-            source.id,
-            last_polled_at=datetime.utcnow(),
-            last_fingerprint=fingerprint,
+        # 使用本次扫描结果生成指纹，避免重新下载整批文档。
+        fingerprint = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()[:32]
+        status = "partial" if result.errors else "completed"
+        if adapter.poll_errors and not result.changes:
+            status = "failed"
+        checkpoint = (
+            {}
+            if adapter.poll_errors
+            else dict(last_polled_at=started, last_fingerprint=fingerprint)
         )
+        await update_data_source(session, source_id, scan_status=status, **checkpoint)
+    except Exception as exc:
+        await session.rollback()
+        log.error("poll_data_source_failed", source_id=source_id, error=str(exc))
+        await update_data_source(session, source_id, scan_status="failed")
+        result.errors.append(f"数据源 {source_id} 扫描失败")
+    finally:
+        if adapter is not None and hasattr(adapter, "close"):
+            try:
+                await adapter.close()
+            except Exception as exc:
+                log.warning("adapter_close_failed", source_id=source_id, error=str(exc))
+    return result
 
-        log.info(
-            "changes_detected",
-            source_id=source.id,
-            change_count=len(changes),
-        )
 
-        return changes
-
-    except Exception as e:
-        log.error("poll_data_source_failed", source_id=source.id, error=str(e))
-        return []
+async def poll_enabled_sources(session: AsyncSession, kb_id: str | None = None) -> dict[str, Any]:
+    sources = await list_data_sources(session, kb_id=kb_id, enabled_only=True)
+    source_ids = [s.id for s in sources]
+    stats = dict(
+        total_sources=len(sources),
+        polled_sources=0,
+        total_changes=0,
+        entries_created=0,
+        entries_updated=0,
+        errors=[],
+    )
+    classifier = get_change_classifier()
+    for source_id in source_ids:
+        source = await get_data_source(session, source_id)
+        if not source or not source.enabled:
+            continue
+        result = await poll_data_source(session, source, classifier, create_entries=True)
+        stats["polled_sources"] += 1
+        stats["total_changes"] += len(result.changes)
+        stats["entries_created"] += result.created
+        stats["entries_updated"] += result.updated
+        stats["errors"].extend(result.errors)
+    return stats
 
 
 async def poll_all_sources() -> dict[str, Any]:
-    """Poll all enabled data sources across all knowledge bases.
-
-    This function is registered as an APScheduler job.
-    Unlike poll_data_source, this also creates entries automatically.
-
-    Returns:
-        Summary of polling results.
-    """
-    results: dict[str, Any] = {
-        "total_sources": 0,
-        "polled_sources": 0,
-        "total_changes": 0,
-        "entries_created": 0,
-        "errors": [],
-    }
-
-    try:
-        async for session in get_session():
-            # Get all enabled data sources
-            sources = await list_data_sources(session, enabled_only=True)
-            results["total_sources"] = len(sources)
-
-            classifier = get_change_classifier()
-
-            for source in sources:
-                try:
-                    changes = await poll_data_source(
-                        session, source, classifier, create_entries=True,
-                    )
-                    results["polled_sources"] += 1
-                    results["total_changes"] += len(changes)
-                    results["entries_created"] += len([
-                        c for c in changes if (c.content_after or c.content_before)
-                    ])
-                except Exception as e:
-                    results["errors"].append(f"Source {source.id}: {str(e)}")
-                    log.error("poll_source_error", source_id=source.id, error=str(e))
-
-    except Exception as e:
-        log.error("poll_all_sources_failed", error=str(e))
-        results["errors"].append(str(e))
-
-    log.info("poll_all_sources_completed", **results)
-    return results
+    async with get_session_factory()() as session:
+        return await poll_enabled_sources(session)
 
 
 async def poll_kb_sources(kb_id: str) -> list[DocumentChange]:
-    """Poll all data sources for a specific knowledge base.
-
-    Args:
-        kb_id: Knowledge base ID.
-
-    Returns:
-        List of all detected changes.
-    """
-    all_changes = []
-
-    try:
-        async for session in get_session():
-            sources = await list_data_sources(session, kb_id=kb_id, enabled_only=True)
-            classifier = get_change_classifier()
-
-            for source in sources:
-                changes = await poll_data_source(
-                    session, source, classifier, create_entries=True,
-                )
-                all_changes.extend(changes)
-
-    except Exception as e:
-        log.error("poll_kb_sources_failed", kb_id=kb_id, error=str(e))
-
-    return all_changes
+    changes = []
+    async with get_session_factory()() as session:
+        sources = await list_data_sources(session, kb_id=kb_id, enabled_only=True)
+        for source in sources:
+            result = await poll_data_source(
+                session, source, get_change_classifier(), create_entries=True
+            )
+            changes.extend(result.changes)
+    return changes

@@ -28,10 +28,10 @@
 ## polling.py 关键逻辑
 
 - `poll_data_source(session, source, classifier, create_entries=False)` — 轮询单个源
-  - 从 `_build_known_documents()` 构建 `doc_id → content_hash` 映射用于去重
+  - `_known_documents()` 获取来源文档对应的条目 ID、指纹和重试集合
   - 传入 `since=source.last_polled_at` 实现增量轮询
-  - `create_entries=True` 时自动创建条目 + 运行抽取流水线
-  - 每次轮询后更新 `last_polled_at` 和 `last_fingerprint`
+  - `create_entries=True` 时新增或更新条目，抽取失败的活跃条目下次重试
+  - 返回 `PollResult`，获取文档失败时不推进 `last_polled_at` 和 `last_fingerprint`
 - `poll_all_sources()` — APScheduler 定时任务，轮询所有 enabled 源并创建条目
 - `poll_kb_sources(kb_id)` — 轮询指定知识库的所有源
 

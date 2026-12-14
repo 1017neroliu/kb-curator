@@ -102,7 +102,6 @@ async def _run_initial_scan(source_id: str) -> None:
                 return
             classifier = get_change_classifier()
             await poll_data_source(session, source, classifier, create_entries=True)
-            await update_data_source(session, source_id, scan_status="completed")
     except Exception as e:
         log.error("background_initial_scan_failed", source_id=source_id, error=str(e))
         try:
@@ -133,45 +132,13 @@ async def poll_sources(
     kb_id: str,
     session: SessionDep,
 ) -> dict:
-    """Manually trigger polling for all enabled data sources in a knowledge base.
+    """手动轮询与调度任务共用计数和错误处理。"""
+    from kb_curator.services.polling import poll_enabled_sources
 
-    For each detected change, a knowledge entry is created and the knowledge
-    extraction pipeline is run (chunking + embedding + KG extraction).
-    """
-    from kb_curator.services.polling import poll_data_source
-    from kb_curator.services.change_classifier import get_change_classifier
-
-    try:
-        sources = await list_data_sources(session, kb_id=kb_id, enabled_only=True)
-        if not sources:
-            return {"kb_id": kb_id, "sources_polled": 0, "entries_created": 0, "errors": []}
-
-        classifier = get_change_classifier()
-        total_entries = 0
-        all_errors: list[str] = []
-        polled_count = 0
-
-        for source in sources:
-            try:
-                changes = await poll_data_source(
-                    session, source, classifier, create_entries=True,
-                )
-                polled_count += 1
-                total_entries += len([
-                    c for c in changes if (c.content_after or c.content_before)
-                ])
-            except Exception as e:
-                all_errors.append(f"Source {source.id}: {str(e)}")
-
-        return {
-            "kb_id": kb_id,
-            "sources_polled": polled_count,
-            "entries_created": total_entries,
-            "errors": all_errors,
-        }
-    except Exception as e:
-        log.error("poll_sources_failed", kb_id=kb_id, error=str(e))
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+    stats = await poll_enabled_sources(session, kb_id)
+    return {"kb_id": kb_id, "sources_polled": stats["polled_sources"],
+            "entries_created": stats["entries_created"], "entries_updated": stats["entries_updated"],
+            "errors": stats["errors"]}
 
 
 # ============================================================

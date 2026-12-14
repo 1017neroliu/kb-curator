@@ -231,6 +231,7 @@ class ConfluenceAdapter(HttpAdapterMixin, BaseDocumentSource):
                 try:
                     content = await self.get_content(doc_id)
                 except Exception as e:
+                    self.poll_errors.append(f"文档读取失败 {doc_id}")
                     log.warning("confluence_content_fetch_failed", doc_id=doc_id, error=str(e))
                     continue
 
@@ -280,6 +281,7 @@ class ConfluenceAdapter(HttpAdapterMixin, BaseDocumentSource):
                 content = await self.get_content(doc.document_id)
                 content_hash = await self.compute_content_hash(content)
             except Exception as e:
+                self.poll_errors.append(f"文档读取失败 {doc.document_id}")
                 log.warning("confluence_content_fetch_failed", doc_id=doc.document_id, error=str(e))
                 continue
 

@@ -1,3 +1,4 @@
+import { invalidateEntries } from './useEntries';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import apiClient from '../api/client';
 import type { DataSourceCreate, DataSourceUpdate, DataSourceRead } from '../api/types';
@@ -12,6 +13,7 @@ export function useSources(kbId: string | undefined, enabledOnly = false) {
       );
       return data;
     },
+    refetchInterval: query => query.state.data?.some(s => s.scan_status === 'scanning') ? 3000 : false,
     enabled: !!kbId,
   });
 }
@@ -40,7 +42,10 @@ export function useCreateSource(kbId: string | undefined) {
       return data;
     },
     onSuccess: () => {
+      invalidateEntries(queryClient, kbId);
+      queryClient.invalidateQueries({ queryKey: ['events', kbId] });
       queryClient.invalidateQueries({ queryKey: ['sources', kbId] });
+      queryClient.invalidateQueries({ queryKey: ['knowledgeBase', kbId] });
     },
   });
 }
@@ -57,6 +62,7 @@ export function useUpdateSource(kbId: string | undefined) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sources', kbId] });
+      queryClient.invalidateQueries({ queryKey: ['knowledgeBase', kbId] });
     },
   });
 }
@@ -70,6 +76,7 @@ export function useDeleteSource(kbId: string | undefined) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sources', kbId] });
+      queryClient.invalidateQueries({ queryKey: ['knowledgeBase', kbId] });
     },
   });
 }
@@ -82,13 +89,15 @@ export function usePollSources(kbId: string | undefined) {
         kb_id: string;
         sources_polled: number;
         entries_created: number;
+        entries_updated: number;
         errors: string[];
       }>(`/knowledge-bases/${kbId}/sources/poll`);
       return data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sources', kbId] });
-      queryClient.invalidateQueries({ queryKey: ['entries', kbId] });
+      invalidateEntries(queryClient, kbId);
+      queryClient.invalidateQueries({ queryKey: ['events', kbId] });
     },
   });
 }
