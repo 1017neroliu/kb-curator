@@ -30,7 +30,10 @@ async def test_versions_and_batch(http):
     assert (
         await http.patch(url, json={"content": "oops", "expected_version": 1})
     ).status_code == 409
-    assert (await http.get(url + "/versions")).json()[0]["content"] == "old"
+    listing = (await http.get(url + "/versions")).json()
+    assert listing[0]["version"] == 1 and "content" not in listing[0]
+    assert (await http.get(url + "/versions/1")).json()["content"] == "old"
+    assert (await http.get("b/entries/" + eid + "/versions/1")).status_code == 404
     assert (await http.get("b/entries/" + eid + "/versions")).status_code == 404
     assert (
         await http.get(
@@ -38,7 +41,7 @@ async def test_versions_and_batch(http):
         )
     ).headers["x-total-count"] == "1"
     assert (await http.post(url + "/versions/1/restore?expected_version=2")).json()["version"] == 3
-    assert (await http.get(url + "/versions")).json()[0]["content"] == "100% ready"
+    assert (await http.get(url + "/versions/2")).json()["content"] == "100% ready"
     assert (
         await http.post("a/entries/batch", json=dict(ids=[eid, other], action="archive"))
     ).status_code == 404
@@ -88,3 +91,15 @@ async def test_feedback_to_knowledge(http):
     assert (await http.get("a/entries")).json()[0]["content"] == "answer"
     assert (await http.get("a/tasks/summary")).json() == {"queued": 1}
     assert not (await http.get("b/reviews")).json()
+
+
+async def test_correction_and_rating_scope(http):
+    body = dict(message_id="rating", question="q", answer="a", action="helpful")
+    assert (await http.post("a/feedback", json=body)).json()["review_id"] is None
+    body.update(action="incorrect", note="请核对")
+    rid = (await http.post("a/feedback", json=body)).json()["review_id"]
+    assert (await http.get(f"a/reviews/{rid}/context")).json()["kind"] == "feedback"
+    assert (await http.get("a/trends")).json()["ratings"] == {"incorrect": 1}
+    assert (await http.get("b/trends")).json()["ratings"] == {}
+    assert (await http.post("a/feedback", json={**body, "action": "submit"})).status_code == 409
+    assert not (await http.get("a/entries")).json()

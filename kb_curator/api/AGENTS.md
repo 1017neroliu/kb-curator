@@ -42,3 +42,12 @@
 - `deps.py`: `get_current_user` 依赖，支持 JWT Bearer Token 验证
 - `UserDep` 类型注解，`auth.enabled=False` 时自动跳过认证
 - `SessionDep` = `Annotated[AsyncSession, Depends(get_session)]`
+
+## 版本与运营接口
+
+以下路径均以 `/api/v1/knowledge-bases/{kb_id}` 开头。
+
+- `GET /entries` 支持 `keyword`、`source_id`、`processing`、`updated_from` 和 `updated_to`。时间范围左闭右开，使用 UTC。`POST /entries/batch` 接受 `ids` 和 `action`，最多 200 条，可取 `activate`、`archive` 或 `process`。
+- `GET /entries/{id}/versions` 仅返回历史目录。`GET /entries/{id}/versions/{version}` 读取快照。`POST /entries/{id}/versions/{version}/restore` 必须提供查询参数 `expected_version`。`PATCH /entries/{id}` 可在请求体传入同名字段。
+- `POST /entries/{id}/proposals` 接受 `expected_version` 与 `content`。`GET /reviews/{id}/context` 提供审核前后的正文。过期修订写回返回 409。
+- `GET /trends?days=7` 支持 1 至 90 天。`POST /feedback` 以知识库和消息 ID 去重。`GET /graph/explore` 查询子图，`POST /graph/entities/{entity_id}/merge?duplicate_id=...` 合并重复实体。

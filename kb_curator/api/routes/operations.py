@@ -90,6 +90,8 @@ async def feedback(kb_id: str, body: Feedback, session: SessionDep):
     row = await session.get(model, (kb_id, body.message_id))
     if (row.question, row.answer) != (body.question, body.answer):
         raise HTTPException(409, "反馈对应的回答已经变化")
+    if row.review_id and body.action != ("submit" if row.candidate else "incorrect"):
+        raise HTTPException(409, "该回答已送审，请在审核任务中处理")
     if body.action != "submit":
         row.rating = body.action
         row.note = body.note

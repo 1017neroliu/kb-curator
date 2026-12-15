@@ -285,6 +285,8 @@ async def update_knowledge_entry(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
 
     update_data = body.model_dump(exclude_unset=True)
+    if "metadata" in update_data and update_data["metadata"] is None:
+        update_data["metadata"] = {}
     if any(key in update_data and update_data[key] is None for key in ("status", "tags")):
         raise HTTPException(422, "状态及标签不能为 null")
     expected = update_data.pop("expected_version", None)
@@ -419,13 +421,20 @@ async def versions(kb_id: str, entry_id: str, session: SessionDep):
     entry = await get_entry(session, entry_id)
     if not entry or entry.kb_id != kb_id:
         raise HTTPException(404, "条目不存在")
-    return list(
-        await session.scalars(
-            select(EntryRevision)
-            .where(EntryRevision.kb_id == kb_id, EntryRevision.entry_id == entry_id)
-            .order_by(EntryRevision.version.desc())
-        )
+    rows = await session.execute(
+        select(EntryRevision.version, EntryRevision.saved_at, EntryRevision.replaced_by)
+        .where(EntryRevision.kb_id == kb_id, EntryRevision.entry_id == entry_id)
+        .order_by(EntryRevision.version.desc())
     )
+    return rows.mappings().all()
+
+
+@router.get("/{entry_id}/versions/{version}")
+async def revision_detail(kb_id: str, entry_id: str, version: int, session: SessionDep):
+    snapshot = await session.get(EntryRevision, (kb_id, entry_id, version))
+    if not snapshot:
+        raise HTTPException(404, "版本不存在")
+    return snapshot
 
 
 @router.post("/{entry_id}/versions/{version}/restore", response_model=KnowledgeEntryRead)

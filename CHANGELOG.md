@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/).
 ### Added
 - 新增正文历史、版本恢复、知识修订送审、审核合并写回、批量管理、运营趋势、图谱探索与问答反馈接口。
 
+### Changed
+- 历史正文按选中的版本加载，限制已结束任务重复写入及已送审回答的反馈变更。
+
 ### Fixed
 - 修复抽取过程中保存新正文可能漏排任务、旧版清理误删新版向量及处理状态覆盖新版本的问题。
 

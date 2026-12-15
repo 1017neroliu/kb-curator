@@ -130,6 +130,12 @@ async def update_review(
     if not task or task.kb_id != kb_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review task not found")
 
+    if (
+        task.status in ("resolved", "expired")
+        and body.task_status
+        and body.task_status.value != task.status
+    ):
+        raise HTTPException(409, "已结束的审核不可重新打开")
     updates: dict = {}
     if body.task_status is not None:
         updates["status"] = body.task_status.value
