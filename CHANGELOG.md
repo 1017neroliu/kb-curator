@@ -4,10 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/zh-CN/).
 
-## 2026-12-14
+## 2026-12-15
 
 ### Added
 - 新增正文历史、版本恢复、知识修订送审、审核合并写回、批量管理、运营趋势、图谱探索与问答反馈接口。
+
+### Fixed
+- 修复抽取过程中保存新正文可能漏排任务、旧版清理误删新版向量及处理状态覆盖新版本的问题。
+
+## 2026-12-14
+
+### Added
 - 新增任务中心，支持数据源同步、条目处理、状态筛选、进度跟踪、异常详情及重试。队列持久化并合并重复提交，保留重试历史。
 
 ### Changed

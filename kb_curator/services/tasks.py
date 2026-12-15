@@ -104,6 +104,10 @@ async def run_next() -> bool:
         task_id = task.id
         task.status = "running"
         task.started_at = datetime.utcnow()
+        entry = None
+        if task.kind == "entry":
+            entry = await session.get(KnowledgeEntryTable, task.target_id)
+        started_version = entry.version if entry else None
         await session.commit()
         try:
             status = await _run(session, task)
@@ -123,6 +127,19 @@ async def run_next() -> bool:
             )
         task.status = status
         task.finished_at = datetime.utcnow()
+        if started_version is not None:
+            # 先释放活动任务唯一键，在同一写事务内核对处理中被合并的新版请求。
+            await session.flush()
+            latest = await session.get(KnowledgeEntryTable, task.target_id, populate_existing=True)
+            if (
+                latest
+                and latest.kb_id == task.kb_id
+                and latest.status == "active"
+                and latest.version != started_version
+            ):
+                task.status = "failed"
+                task.errors = ["处理期间正文已更新，已自动排队处理最新版本"]
+                await enqueue(session, latest, commit=False)
         await session.commit()
         return True
 

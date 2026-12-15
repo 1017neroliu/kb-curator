@@ -87,6 +87,7 @@ async def test_replace_reload_delete_vectors(monkeypatch):
             )
             assert get_vector_store("a").total_vectors == 0
             await process_entry(session, entry)
+            get_vector_store("a").remove_older_versions(entry.id, 2)
             assert get_vector_store("a").search([1, 0])[0]["metadata"]["entry_version"] == 2
             reset_vector_stores()
             await delete_knowledge_entry("a", entry.id, session)

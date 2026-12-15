@@ -237,7 +237,7 @@ class KnowledgeExtractor:
 
                 graph_store = get_graph_store()
 
-                if replaced:
+                if replaced or entry_version > 1:
                     await graph_store.detach_entry(self.kb_id, entry_id)
 
                 for entity in result.entities:

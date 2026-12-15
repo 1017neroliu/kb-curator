@@ -2,6 +2,7 @@ import json
 import os
 from unittest.mock import AsyncMock, patch
 
+from kb_curator.models.db_tables import EntryRevision
 from kb_curator.adapters.webpage_adapter import WebpageAdapter
 from kb_curator.services.crud import create_data_source, list_change_events, list_entries
 from kb_curator.services.db import get_session_factory
@@ -43,6 +44,8 @@ async def test_poll_failure_retry_and_new_version(tmp_path):
             assert result.created == 0 and result.updated == 1
             (latest,) = await list_entries(session, "kb")
             assert latest.id == entry.id and latest.version == 2 and latest.content == "second"
+            snapshot = await session.get(EntryRevision, ("kb", entry.id, 1))
+            assert snapshot.content == "first" and snapshot.replaced_by == "数据源同步"
             assert extract.await_count == 3
             events = await list_change_events(session, "kb")
             assert len(events) == 2 and any(e.content_before == "first" for e in events)

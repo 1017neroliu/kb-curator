@@ -285,6 +285,8 @@ async def update_knowledge_entry(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
 
     update_data = body.model_dump(exclude_unset=True)
+    if any(key in update_data and update_data[key] is None for key in ("status", "tags")):
+        raise HTTPException(422, "状态及标签不能为 null")
     expected = update_data.pop("expected_version", None)
     if expected is not None and expected != entry.version:
         raise HTTPException(409, "条目已更新，请刷新后重新编辑")
@@ -303,7 +305,7 @@ async def update_knowledge_entry(
             await enqueue(session, updated, commit=False)
         await session.commit()
         if updated and updated.version != old_version:
-            await remove_index_data(kb_id, entry_id)
+            await remove_index_data(kb_id, entry_id, updated.version)
     except IntegrityError:
         await session.rollback()
         raise HTTPException(409, "版本冲突，请刷新后重试")
@@ -451,6 +453,7 @@ async def restore(
         if entry.status == "active":
             await enqueue(session, entry, commit=False)
         await session.commit()
+        await remove_index_data(kb_id, entry_id, entry.version)
     except IntegrityError:
         await session.rollback()
         raise HTTPException(409, "版本已变化，请刷新")

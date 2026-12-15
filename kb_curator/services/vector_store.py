@@ -136,7 +136,12 @@ class FAISSVectorStore:
             raise ValueError("缺少条目 ID")
         return self._change(chunk_ids, embeddings, metadatas, entry_id=entry_id)
 
-    def _change(self, chunk_ids, embeddings, metadatas, *, entry_id=None, remove_ids=()) -> bool:
+    def remove_older_versions(self, entry_id: str, version: int) -> None:
+        self._change([], [], [], entry_id=entry_id, before_version=version)
+
+    def _change(
+        self, chunk_ids, embeddings, metadatas, *, entry_id=None, remove_ids=(), before_version=None
+    ) -> bool:
         import faiss
 
         if len(chunk_ids) != len(embeddings) or len(set(chunk_ids)) != len(chunk_ids):
@@ -150,7 +155,10 @@ class FAISSVectorStore:
             obsolete = set(remove_ids).intersection(self._reverse_map)
             if entry_id:
                 obsolete.update(
-                    cid for cid, meta in self._metadata.items() if meta.get("entry_id") == entry_id
+                    cid
+                    for cid, meta in self._metadata.items()
+                    if meta.get("entry_id") == entry_id
+                    and (before_version is None or meta.get("entry_version", 1) < before_version)
                 )
                 if obsolete and metadatas:
                     newest = max(self._metadata[cid].get("entry_version", 1) for cid in obsolete)

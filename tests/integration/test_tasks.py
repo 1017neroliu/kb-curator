@@ -101,3 +101,21 @@ async def test_document_progress_and_partial_result(client, tmp_path):
     assert observed == [(0, 2), (1, 2), (0, 1)]
     assert len((await client.get("a/entries")).json()) == 2
     assert (await client.get("a/tasks/summary")).json() == {"completed": 1, "partial": 1}
+
+
+async def test_edit_during_extraction_queues_latest(client):
+    entry = (
+        await client.post(
+            "a/entries", json=dict(kb_id="a", title="t", source_id="s", content="one")
+        )
+    ).json()
+    await client.post("a/tasks", json=dict(kind="entry", target_id=entry["id"]))
+
+    async def edit(session, item):
+        response = await client.patch("a/entries/" + item.id, json={"content": "two"})
+        assert response.status_code == 200
+        raise ValueError("旧版已过期")
+
+    with patch("kb_curator.services.tasks.process_entry", side_effect=edit):
+        assert await run_next()
+    assert (await client.get("a/tasks/summary")).json() == {"failed": 1, "queued": 1}

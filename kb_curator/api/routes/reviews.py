@@ -9,6 +9,7 @@ from fastapi import APIRouter, Response, Depends, HTTPException, Query, status
 from sqlalchemy import update, select
 from sqlalchemy.exc import IntegrityError
 from kb_curator.models.db_tables import AnswerFeedback, ReviewTaskTable
+from kb_curator.services.processing import remove_index_data
 from kb_curator.services.tasks import enqueue
 from kb_curator.services.crud import get_conflict, get_entry, update_entry, create_entry
 
@@ -247,6 +248,8 @@ async def submit_decision(
             commit=False,
         )
         await session.commit()
+        if target and conflict:
+            await remove_index_data(kb_id, target.id, target.version)
     except IntegrityError:
         await session.rollback()
         raise HTTPException(409, "知识版本已变化，请刷新后重试")
