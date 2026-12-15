@@ -2,14 +2,14 @@
 
 ## 技术栈
 
-React 19 + TypeScript + Vite 8 + Ant Design 5 + TanStack Query + React Router 7
+React 19 + TypeScript + Vite 8 + Ant Design 6 + TanStack Query + React Router 7
 
 ## 目录结构
 
 ```
 src/
 ├── main.tsx               # 入口 (QueryClient + BrowserRouter)
-├── App.tsx                # 路由配置 (7 个页面)
+├── App.tsx                # 路由配置 (10 个页面)
 ├── api/
 │   ├── client.ts          # axios 实例 + JWT 拦截器 (401 自动跳转登录)
 │   └── types.ts           # TypeScript 类型定义 (对应后端 Pydantic 模型)
@@ -30,10 +30,13 @@ src/
 │   ├── Reviews.tsx        # 审核任务列表 + 决策表单 Modal
 │   ├── Events.tsx         # 变更事件时间线 (按类型过滤)
 │   ├── Sources.tsx        # 数据源管理 CRUD (启用/禁用切换 + 轮询按钮)
+│   ├── Graph.tsx          # 图谱探索与实体管理
+│   ├── Tasks.tsx          # 后台任务中心
+│   ├── QA.tsx             # 本地多会话和反馈
 │   └── Quality.tsx        # 质量报告列表 + 触发巡检 + 报告详情 (分页)
 └── components/
     ├── SearchBar.tsx      # 语义搜索栏
-    ├── DecisionForm.tsx   # 审核决策表单 (6 种决策类型 + 合并内容)
+    ├── DecisionForm.tsx   # 根据审核上下文显示决策与合并操作
     ├── EventTimeline.tsx  # 事件时间线
     └── QualityScore.tsx   # 质量评分仪表盘
 ```
@@ -42,9 +45,11 @@ src/
 
 - 状态管理：TanStack Query 管理所有服务端状态，自动缓存和刷新
 - API 客户端：axios 封装，自动附加 JWT token
-- 代码分割：Vite 构建时自动拆分 vendor/antd/app 三个 chunk
+- 代码分割：仪表盘直接加载，其余页面按路由懒加载
 - Docker：Multi-stage build (node:20-alpine → nginx:alpine)，nginx 反向代理 API
 
-## 7 个 hooks
+## 管理交互
 
-覆盖全部 43 个后端 API 端点
+- `Versions` 按需读取快照，和 `DecisionForm` 共用 `Compare`。差异计算超时或内容差异过大时并排显示完整正文。
+- `Trends` 使用 UTC 日期，`useQuality` 负责将巡检分数转为百分制。`Explore` 控制子图查询、邻居展开和合并确认。
+- 会话按 `curator.chat.{kbId}` 保存在当前浏览器。知识库切换时 `Outlet` 重新挂载，隔离会话与筛选状态。

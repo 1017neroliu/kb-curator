@@ -1,3 +1,4 @@
+import Trends from '../components/Trends';
 import { Row, Col, Card, Statistic, Spin, Alert, Empty } from 'antd';
 import {
   FileTextOutlined,
@@ -20,9 +21,7 @@ export default function Dashboard() {
   const latestReport = reportPage?.items[0];
 
   if (!kbId) {
-    return (
-      <Empty description="请先在顶部选择一个知识库" style={{ marginTop: 100 }} />
-    );
+    return <Empty description="请先在顶部选择一个知识库" style={{ marginTop: 100 }} />;
   }
 
   if (kbLoading) return <Spin size="large" style={{ display: 'block', margin: '100px auto' }} />;
@@ -31,7 +30,7 @@ export default function Dashboard() {
   return (
     <div>
       <Row gutter={[16, 16]}>
-        <Col span={6}>
+        <Col xs={12} lg={6}>
           <Card>
             <Statistic
               title="总条目数"
@@ -40,7 +39,7 @@ export default function Dashboard() {
             />
           </Card>
         </Col>
-        <Col span={6}>
+        <Col xs={12} lg={6}>
           <Card>
             <Statistic
               title="活跃条目"
@@ -50,7 +49,7 @@ export default function Dashboard() {
             />
           </Card>
         </Col>
-        <Col span={6}>
+        <Col xs={12} lg={6}>
           <Card>
             <Statistic
               title="已归档"
@@ -60,7 +59,7 @@ export default function Dashboard() {
             />
           </Card>
         </Col>
-        <Col span={6}>
+        <Col xs={12} lg={6}>
           <Card>
             <Statistic
               title="待审核"
@@ -71,9 +70,10 @@ export default function Dashboard() {
           </Card>
         </Col>
       </Row>
+      <Trends kb={kbId} />
 
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
-        <Col span={8}>
+        <Col xs={24} lg={8}>
           <Card title="质量评分">
             {latestReport ? (
               <QualityScore score={latestReport.score} />
@@ -82,7 +82,7 @@ export default function Dashboard() {
             )}
           </Card>
         </Col>
-        <Col span={16}>
+        <Col xs={24} lg={16}>
           <Card title="最近变更事件">
             {events && events.length > 0 ? (
               <EventTimeline events={events} />

@@ -1,3 +1,8 @@
+import { Select, Modal, Popconfirm } from 'antd';
+import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import api from '../api/client';
+import { invalidateEntries } from '../hooks/useEntries';
 import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Button, Input, Typography, Space, Empty, Spin, Collapse, Tag, App } from 'antd';
@@ -13,11 +18,28 @@ interface DisplayMessage {
   content: string;
   sources?: QASource[];
   loading?: boolean;
+  id?: string;
+  rating?: string;
+  review?: string;
+  failed?: boolean;
 }
 
 export default function QA() {
   const kbId = useCurrentKbId();
-  const [messages, setMessages] = useState<DisplayMessage[]>([]);
+  const storage = `curator.chat.${kbId}`;
+  const [threads, save] = useState<Record<string, DisplayMessage[]>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(storage) || '{}') ?? {};
+    } catch {
+      return {};
+    }
+  });
+  const [thread, switchTo] = useState(() => Object.keys(threads)[0] ?? crypto.randomUUID());
+  const [messages, setMessages] = useState<DisplayMessage[]>(threads[thread] ?? []);
+  const [correction, correct] = useState<DisplayMessage>(),
+    [note, write] = useState(''),
+    [sending, send] = useState(false);
+  const client = useQueryClient();
   const [inputValue, setInputValue] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -26,6 +48,49 @@ export default function QA() {
   const { message: messageApi } = App.useApp();
 
   const qaStream = useQAStream();
+  useEffect(() => {
+    if (!kbId || isStreaming) return;
+    const next = { ...threads };
+    if (messages.length) next[thread] = messages;
+    else delete next[thread];
+    try {
+      localStorage.setItem(storage, JSON.stringify(next));
+    } catch {
+      messageApi.warning('浏览器存储不足，会话仅在本页可用');
+    }
+  }, [messages, threads, thread, kbId, isStreaming, storage, messageApi]);
+  function change(id: string) {
+    const next = { ...threads };
+    if (messages.length) next[thread] = messages;
+    else delete next[thread];
+    save(next);
+    switchTo(id);
+    setMessages(next[id] ?? []);
+    setInputValue('');
+  }
+  async function feedback(m: DisplayMessage, action: string) {
+    send(true);
+    try {
+      const { data } = await api.post(`/knowledge-bases/${kbId}/feedback`, {
+        message_id: m.id,
+        question: messages[messages.indexOf(m) - 1].content,
+        answer: m.content,
+        action,
+        note: action === 'incorrect' ? note : '',
+      });
+      setMessages((prev) =>
+        prev.map((x) => (x.id === m.id ? { ...x, review: data.review_id, rating: data.rating } : x)),
+      );
+      correct(undefined);
+      write('');
+      invalidateEntries(client, kbId);
+      messageApi.success(data.review_id ? '已提交审核' : '已记录反馈');
+    } catch {
+      messageApi.error('反馈提交失败');
+    } finally {
+      send(false);
+    }
+  }
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -49,12 +114,13 @@ export default function QA() {
     // Add placeholder assistant message
     const assistantMsg: DisplayMessage = {
       role: 'assistant',
+      id: crypto.randomUUID(),
       content: '',
       sources: [],
       loading: true,
     };
 
-    setMessages(prev => [...prev, userMsg, assistantMsg]);
+    setMessages((prev) => [...prev, userMsg, assistantMsg]);
     setInputValue('');
     setIsStreaming(true);
 
@@ -63,7 +129,7 @@ export default function QA() {
     streamSourcesRef.current = [];
 
     // Build history from current messages (exclude the ones we just added)
-    const history: ChatMessage[] = messages.map(m => ({
+    const history: ChatMessage[] = messages.map((m) => ({
       role: m.role,
       content: m.content,
     }));
@@ -82,7 +148,7 @@ export default function QA() {
           streamContentRef.current += token;
           const content = streamContentRef.current;
           const sources = streamSourcesRef.current;
-          setMessages(prev => {
+          setMessages((prev) => {
             const next = [...prev];
             const lastIdx = next.length - 1;
             if (next[lastIdx]?.role === 'assistant') {
@@ -99,7 +165,7 @@ export default function QA() {
         onDone: () => {
           const finalContent = streamContentRef.current;
           const finalSources = streamSourcesRef.current;
-          setMessages(prev => {
+          setMessages((prev) => {
             const next = [...prev];
             const lastIdx = next.length - 1;
             if (next[lastIdx]?.role === 'assistant') {
@@ -115,12 +181,13 @@ export default function QA() {
           setIsStreaming(false);
         },
         onError: (error: Error) => {
-          setMessages(prev => {
+          setMessages((prev) => {
             const next = [...prev];
             const lastIdx = next.length - 1;
             if (next[lastIdx]?.role === 'assistant') {
               next[lastIdx] = {
                 ...next[lastIdx],
+                failed: true,
                 content: `回答生成失败: ${error.message}`,
                 loading: false,
               };
@@ -141,7 +208,7 @@ export default function QA() {
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
+      if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         handleSend();
       }
@@ -158,8 +225,8 @@ export default function QA() {
   }
 
   const renderSources = (sources: QASource[]) => {
-    const vectorSources = sources.filter(s => s.source_type === 'vector');
-    const graphSources = sources.filter(s => s.source_type === 'graph');
+    const vectorSources = sources.filter((s) => s.source_type === 'vector');
+    const graphSources = sources.filter((s) => s.source_type === 'graph');
 
     const items = [];
 
@@ -170,13 +237,20 @@ export default function QA() {
         children: (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {vectorSources.map((s, i) => (
-              <div key={i} style={{ padding: '4px 8px', background: '#fafafa', borderRadius: 4, fontSize: 13 }}>
+              <div
+                key={i}
+                style={{ padding: '4px 8px', background: '#fafafa', borderRadius: 4, fontSize: 13 }}
+              >
                 <Space>
                   <Tag color="blue">score: {s.score?.toFixed(3)}</Tag>
-                  {s.entry_id && <Tag>entry: {s.entry_id.slice(0, 8)}...</Tag>}
+                  {s.entry_id && <Link to={`/entries/${s.entry_id}`}>查看来源条目</Link>}
                 </Space>
                 <div style={{ marginTop: 4, color: '#666', whiteSpace: 'pre-wrap' }}>
-                  {s.content ? (s.content.length > 150 ? s.content.slice(0, 150) + '...' : s.content) : '无内容'}
+                  {s.content
+                    ? s.content.length > 150
+                      ? s.content.slice(0, 150) + '...'
+                      : s.content
+                    : '无内容'}
                 </div>
               </div>
             ))}
@@ -192,7 +266,10 @@ export default function QA() {
         children: (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {graphSources.map((s, i) => (
-              <div key={i} style={{ padding: '4px 8px', background: '#fafafa', borderRadius: 4, fontSize: 13 }}>
+              <div
+                key={i}
+                style={{ padding: '4px 8px', background: '#fafafa', borderRadius: 4, fontSize: 13 }}
+              >
                 <Tag color="green">{s.entity_name}</Tag>
                 <span style={{ color: '#999' }}>--[{s.relation_type}]--&gt;</span>
                 <Tag color="orange">{s.neighbor_name}</Tag>
@@ -205,28 +282,60 @@ export default function QA() {
 
     if (items.length === 0) return null;
 
-    return (
-      <Collapse
-        size="small"
-        items={items}
-        style={{ marginTop: 8 }}
-        defaultActiveKey={[]}
-      />
-    );
+    return <Collapse size="small" items={items} style={{ marginTop: 8 }} defaultActiveKey={[]} />;
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 140px)' }}>
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <Typography.Title level={4} style={{ margin: 0 }}>知识问答</Typography.Title>
-        <Button
-          icon={<ClearOutlined />}
-          onClick={handleClear}
-          disabled={messages.length === 0 || isStreaming}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: 16,
+        }}
+      >
+        <Space wrap>
+          <Select
+            disabled={isStreaming || sending}
+            style={{ width: 210 }}
+            value={thread}
+            onChange={change}
+            options={Object.entries({ ...threads, [thread]: messages })
+              .filter(([id, t]) => id === thread || t.length)
+              .map(([value, t]) => ({ value, label: t[0]?.content.slice(0, 30) ?? '新会话' }))}
+          />
+          <Button
+            disabled={isStreaming || sending || !messages.length}
+            onClick={() => change(crypto.randomUUID())}
+          >
+            新会话
+          </Button>
+          <small>历史仅保存在当前浏览器 · 反馈时提交该轮问答</small>
+        </Space>
+        <Popconfirm title="清除此会话的本地记录？" onConfirm={handleClear}>
+          <Button icon={<ClearOutlined />} disabled={!messages.length || isStreaming || sending}>
+            清空对话
+          </Button>
+        </Popconfirm>
+        <Modal
+          title="提交纠错审核"
+          open={!!correction}
+          onCancel={() => {
+            correct(undefined);
+            write('');
+          }}
+          confirmLoading={sending}
+          onOk={() => correction && feedback(correction, 'incorrect')}
         >
-          清空对话
-        </Button>
+          <Input.TextArea
+            maxLength={2000}
+            placeholder="说明错误或提供参考资料"
+            value={note}
+            onChange={(e) => write(e.target.value)}
+          />
+        </Modal>
       </div>
 
       {/* Messages area */}
@@ -240,7 +349,9 @@ export default function QA() {
         }}
       >
         {messages.length === 0 ? (
-          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+          <div
+            style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}
+          >
             <Empty description="输入问题开始对话" image={Empty.PRESENTED_IMAGE_SIMPLE} />
           </div>
         ) : (
@@ -282,9 +393,7 @@ export default function QA() {
                     <div
                       style={{
                         padding: '10px 14px',
-                        borderRadius: msg.role === 'user'
-                          ? '12px 12px 2px 12px'
-                          : '12px 12px 12px 2px',
+                        borderRadius: msg.role === 'user' ? '12px 12px 2px 12px' : '12px 12px 12px 2px',
                         background: msg.role === 'user' ? '#1677ff' : '#fff',
                         color: msg.role === 'user' ? '#fff' : '#333',
                         whiteSpace: 'pre-wrap',
@@ -295,19 +404,72 @@ export default function QA() {
                       {msg.loading && !msg.content ? (
                         <Spin size="small" />
                       ) : (
-                        <Text style={{ color: msg.role === 'user' ? '#fff' : 'inherit', whiteSpace: 'pre-wrap' }}>
+                        <Text
+                          style={{
+                            color: msg.role === 'user' ? '#fff' : 'inherit',
+                            whiteSpace: 'pre-wrap',
+                          }}
+                        >
                           {msg.content}
                         </Text>
                       )}
                       {msg.loading && msg.content && (
-                        <span className="cursor-blink" style={{ display: 'inline-block', width: 2, height: 14, background: '#999', marginLeft: 2, verticalAlign: 'middle', animation: 'blink 1s step-end infinite' }}>|</span>
+                        <span
+                          className="cursor-blink"
+                          style={{
+                            display: 'inline-block',
+                            width: 2,
+                            height: 14,
+                            background: '#999',
+                            marginLeft: 2,
+                            verticalAlign: 'middle',
+                            animation: 'blink 1s step-end infinite',
+                          }}
+                        >
+                          |
+                        </span>
                       )}
                     </div>
-                    {msg.role === 'assistant' && msg.sources && msg.sources.length > 0 && !msg.loading && (
-                      <div style={{ maxWidth: '100%' }}>
-                        {renderSources(msg.sources)}
-                      </div>
+                    {msg.id && !msg.loading && !msg.failed && msg.content && (
+                      <Space wrap size={3}>
+                        {msg.review ? (
+                          <Link to="/reviews">已送审 · 查看审核</Link>
+                        ) : (
+                          <>
+                            <Button
+                              size="small"
+                              type="text"
+                              disabled={sending || msg.rating === 'helpful'}
+                              onClick={() => feedback(msg, 'helpful')}
+                            >
+                              {msg.rating === 'helpful' ? '已标记有用' : '有用'}
+                            </Button>
+                            <Button
+                              size="small"
+                              type="text"
+                              disabled={sending}
+                              onClick={() => correct(msg)}
+                            >
+                              纠错
+                            </Button>
+                            <Popconfirm
+                              title="将本轮问答提交审核，通过后入库？"
+                              onConfirm={() => feedback(msg, 'submit')}
+                            >
+                              <Button disabled={sending} size="small" type="link">
+                                送审入库
+                              </Button>
+                            </Popconfirm>
+                          </>
+                        )}
+                      </Space>
                     )}
+                    {msg.role === 'assistant' &&
+                      msg.sources &&
+                      msg.sources.length > 0 &&
+                      !msg.loading && (
+                        <div style={{ maxWidth: '100%' }}>{renderSources(msg.sources)}</div>
+                      )}
                   </div>
                 </div>
               </div>

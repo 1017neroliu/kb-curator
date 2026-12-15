@@ -1,3 +1,4 @@
+import { invalidateEntries } from './useEntries';
 import { readPage } from './usePagination';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import apiClient from '../api/client';
@@ -16,10 +17,9 @@ export function useReviews(
   return useQuery({
     queryKey: ['reviews', kbId, params],
     queryFn: async () => {
-      const response = await apiClient.get<ReviewTaskRead[]>(
-        `/knowledge-bases/${kbId}/reviews`,
-        { params },
-      );
+      const response = await apiClient.get<ReviewTaskRead[]>(`/knowledge-bases/${kbId}/reviews`, {
+        params,
+      });
       return readPage(response);
     },
     enabled: !!kbId,
@@ -30,9 +30,7 @@ export function useReview(kbId: string | undefined, taskId: string | undefined) 
   return useQuery({
     queryKey: ['review', kbId, taskId],
     queryFn: async () => {
-      const { data } = await apiClient.get<ReviewTaskRead>(
-        `/knowledge-bases/${kbId}/reviews/${taskId}`,
-      );
+      const { data } = await apiClient.get<ReviewTaskRead>(`/knowledge-bases/${kbId}/reviews/${taskId}`);
       return data;
     },
     enabled: !!kbId && !!taskId,
@@ -64,6 +62,7 @@ export function useSubmitDecision(kbId: string | undefined, taskId: string | und
       return data;
     },
     onSuccess: () => {
+      invalidateEntries(queryClient, kbId);
       queryClient.invalidateQueries({ queryKey: ['reviews', kbId] });
       queryClient.invalidateQueries({ queryKey: ['knowledgeBase', kbId] });
       queryClient.invalidateQueries({ queryKey: ['decisions', kbId, taskId] });

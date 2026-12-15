@@ -1,3 +1,4 @@
+import './workspace.css';
 import { lazy, Suspense } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import { ConfigProvider, Spin, App as AntApp } from 'antd';
@@ -17,7 +18,25 @@ const QA = lazy(() => import('./pages/QA'));
 
 export default function App() {
   return (
-    <ConfigProvider locale={zhCN}>
+    <ConfigProvider
+      locale={zhCN}
+      theme={{
+        token: {
+          colorPrimary: '#087968',
+          colorLink: '#087968',
+          colorText: '#173047',
+          colorBgLayout: '#f3f6f8',
+          borderRadius: 8,
+          fontFamily: 'Inter, system-ui, sans-serif',
+        },
+        components: {
+          Menu: { darkItemBg: '#11283c', darkItemSelectedBg: '#13796f', itemHeight: 44 },
+          Layout: { siderBg: '#11283c', triggerBg: '#17364d' },
+          Card: { headerFontSize: 15 },
+          Table: { headerBg: '#edf3f6' },
+        },
+      }}
+    >
       <AntApp>
         <Suspense fallback={<Spin fullscreen />}>
           <Routes>

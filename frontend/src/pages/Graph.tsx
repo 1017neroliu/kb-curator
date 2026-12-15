@@ -1,14 +1,14 @@
+import Explore from '../components/Explore';
 import { usePagination } from '../hooks/usePagination';
 import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState } from 'react';
+import { Card, Table, Tag, Statistic, Row, Col, Space, Button, Modal, Empty, Input, Tabs } from 'antd';
+import { AppstoreOutlined, NodeIndexOutlined, ShareAltOutlined } from '@ant-design/icons';
 import {
-  Card, Table, Tag, Statistic, Row, Col, Space, Button, Modal, Empty, Input, Tabs,
-} from 'antd';
-import {
-  AppstoreOutlined, NodeIndexOutlined, ShareAltOutlined,
-} from '@ant-design/icons';
-import {
-  useGraphStats, useGraphEntities, useGraphRelations, useEntityNeighbors,
+  useGraphStats,
+  useGraphEntities,
+  useGraphRelations,
+  useEntityNeighbors,
 } from '../hooks/useGraph';
 import type { KGEntityRead, KGRelationRead } from '../api/types';
 
@@ -30,10 +30,17 @@ export default function Graph() {
     relation_type: relationTypeFilter,
     ...relationPage.params,
   });
-  const { data: neighbors, isLoading: neighborsLoading } = useEntityNeighbors(kbId, selectedEntity || undefined);
+  const { data: neighbors, isLoading: neighborsLoading } = useEntityNeighbors(
+    kbId,
+    selectedEntity || undefined,
+  );
 
   if (!kbId) {
-    return <Card><Empty description="请先选择知识库" style={{ marginTop: 40 }} /></Card>;
+    return (
+      <Card>
+        <Empty description="请先选择知识库" style={{ marginTop: 40 }} />
+      </Card>
+    );
   }
 
   const handleViewNeighbors = (entityId: string) => {
@@ -47,7 +54,9 @@ export default function Graph() {
       dataIndex: 'id',
       key: 'id',
       width: 120,
-      render: (id: string) => <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{id.slice(0, 12)}...</span>,
+      render: (id: string) => (
+        <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{id.slice(0, 12)}...</span>
+      ),
     },
     {
       title: '名称',
@@ -96,7 +105,9 @@ export default function Graph() {
       dataIndex: 'id',
       key: 'id',
       width: 120,
-      render: (id: string) => <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{id.slice(0, 12)}...</span>,
+      render: (id: string) => (
+        <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{id.slice(0, 12)}...</span>
+      ),
     },
     {
       title: '源实体',
@@ -105,7 +116,9 @@ export default function Graph() {
       width: 140,
       render: (id: string, record: KGRelationRead) => {
         const name = record.source_name;
-        return name || <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{id.slice(0, 12)}...</span>;
+        return (
+          name || <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{id.slice(0, 12)}...</span>
+        );
       },
     },
     {
@@ -122,7 +135,9 @@ export default function Graph() {
       width: 140,
       render: (id: string, record: KGRelationRead) => {
         const name = record.target_name;
-        return name || <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{id.slice(0, 12)}...</span>;
+        return (
+          name || <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{id.slice(0, 12)}...</span>
+        );
       },
     },
     {
@@ -137,7 +152,7 @@ export default function Graph() {
   return (
     <div>
       <Row gutter={16} style={{ marginBottom: 24 }}>
-        <Col span={8}>
+        <Col xs={24} lg={8}>
           <Card loading={statsLoading}>
             <Statistic
               title="实体数量"
@@ -146,7 +161,7 @@ export default function Graph() {
             />
           </Card>
         </Col>
-        <Col span={8}>
+        <Col xs={24} lg={8}>
           <Card loading={statsLoading}>
             <Statistic
               title="关系数量"
@@ -155,7 +170,7 @@ export default function Graph() {
             />
           </Card>
         </Col>
-        <Col span={8}>
+        <Col xs={24} lg={8}>
           <Card loading={statsLoading}>
             <Statistic
               title="孤立实体"
@@ -166,6 +181,7 @@ export default function Graph() {
           </Card>
         </Col>
       </Row>
+      <Explore kb={kbId} />
 
       <Card>
         <Tabs
@@ -182,7 +198,10 @@ export default function Graph() {
                         placeholder="输入实体类型"
                         style={{ width: 200 }}
                         value={entityTypeFilter || ''}
-                        onChange={(e) => { entityPage.reset(); setEntityTypeFilter(e.target.value || undefined); }}
+                        onChange={(e) => {
+                          entityPage.reset();
+                          setEntityTypeFilter(e.target.value || undefined);
+                        }}
                         allowClear
                       />
                     </Space>
@@ -210,7 +229,10 @@ export default function Graph() {
                         placeholder="输入关系类型"
                         style={{ width: 200 }}
                         value={relationTypeFilter || ''}
-                        onChange={(e) => { relationPage.reset(); setRelationTypeFilter(e.target.value || undefined); }}
+                        onChange={(e) => {
+                          relationPage.reset();
+                          setRelationTypeFilter(e.target.value || undefined);
+                        }}
                         allowClear
                       />
                     </Space>
@@ -233,7 +255,10 @@ export default function Graph() {
       <Modal
         title={`实体邻居 — ${selectedEntity?.slice(0, 12)}...`}
         open={neighborModalOpen}
-        onCancel={() => { setNeighborModalOpen(false); setSelectedEntity(null); }}
+        onCancel={() => {
+          setNeighborModalOpen(false);
+          setSelectedEntity(null);
+        }}
         footer={null}
         width={640}
       >
@@ -254,19 +279,19 @@ export default function Graph() {
                 title: '类型',
                 key: 'neighbor_type',
                 dataIndex: 'neighbor_type',
-                render: (type: string) => type ? <Tag color="blue">{type}</Tag> : '-',
+                render: (type: string) => (type ? <Tag color="blue">{type}</Tag> : '-'),
               },
               {
                 title: '关系',
                 key: 'relation',
                 dataIndex: 'relation_type',
-                render: (type: string) => type ? <Tag color="green">{type}</Tag> : '-',
+                render: (type: string) => (type ? <Tag color="green">{type}</Tag> : '-'),
               },
               {
                 title: '置信度',
                 key: 'confidence',
                 dataIndex: 'confidence',
-                render: (v: number) => v != null ? v.toFixed(2) : '-',
+                render: (v: number) => (v != null ? v.toFixed(2) : '-'),
               },
             ]}
             dataSource={neighbors.neighbors}

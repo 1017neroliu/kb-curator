@@ -43,7 +43,10 @@ export default function MainLayout() {
   const createKb = useCreateKnowledgeBase();
   const [currentKbId, selectKb] = useState(() => localStorage.getItem('kb_curator_kb_id') || '');
   const { active } = useTaskSummary(currentKbId);
-  const items = [...menuItems, { key: '/tasks', icon: <ScheduleOutlined />, label: active ? `任务中心 (${active})` : '任务中心' }];
+  const items = [
+    ...menuItems,
+    { key: '/tasks', icon: <ScheduleOutlined />, label: active ? `任务中心 (${active})` : '任务中心' },
+  ];
   const setCurrentKbId = (id?: string) => {
     if (id) localStorage.setItem('kb_curator_kb_id', id);
     else localStorage.removeItem('kb_curator_kb_id');
@@ -67,18 +70,20 @@ export default function MainLayout() {
     });
   };
 
+  const current = location.pathname.startsWith('/entries/') ? '/entries' : location.pathname;
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Sider collapsible collapsed={collapsed} onCollapse={setCollapsed}>
+      <Sider breakpoint="lg" width={210} collapsible collapsed={collapsed} onCollapse={setCollapsed}>
         <div style={{ padding: '12px 16px' }}>
           <Title level={5} style={{ color: '#fff', margin: 0, whiteSpace: 'nowrap' }}>
-            {collapsed ? 'KB' : 'KB-Curator'}
+            <span className="brand">K</span>
+            {!collapsed && 'KB-Curator'}
           </Title>
         </div>
         <Menu
           theme="dark"
           mode="inline"
-          selectedKeys={[location.pathname]}
+          selectedKeys={[current]}
           items={items}
           onClick={({ key }) => navigate(key)}
         />
@@ -94,12 +99,13 @@ export default function MainLayout() {
             borderBottom: `1px solid ${themeToken.colorBorderSecondary}`,
           }}
         >
+          <strong className="heading">{items.find((i) => i.key === current)?.label}</strong>
           <Space>
-            <span>当前知识库：</span>
+            <span className="caption">当前知识库</span>
             <Select
               value={currentKbId || undefined}
               placeholder="选择知识库"
-              style={{ width: 200 }}
+              style={{ width: 'min(42vw,220px)' }}
               onChange={setCurrentKbId}
               options={(kbList || []).map((id) => ({ label: id, value: id }))}
               allowClear
@@ -114,7 +120,7 @@ export default function MainLayout() {
             </Button>
           </Space>
         </Header>
-        <Content style={{ margin: 24, minHeight: 280 }}>
+        <Content style={{ margin: 24, minWidth: 0, minHeight: 280 }}>
           <Outlet key={currentKbId} context={currentKbId} />
         </Content>
       </Layout>
@@ -122,7 +128,10 @@ export default function MainLayout() {
         title="新建知识库"
         open={createModalOpen}
         onOk={handleCreateKb}
-        onCancel={() => { setCreateModalOpen(false); setNewKbId(''); }}
+        onCancel={() => {
+          setCreateModalOpen(false);
+          setNewKbId('');
+        }}
         okText="创建"
         cancelText="取消"
         okButtonProps={{ disabled: !newKbId.trim(), loading: createKb.isPending }}

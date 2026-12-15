@@ -1,9 +1,7 @@
 import { usePagination } from '../hooks/usePagination';
 import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState } from 'react';
-import {
-  Table, Tag, Select, Button, Modal, Card, Descriptions, Empty,
-} from 'antd';
+import { Table, Tag, Select, Button, Modal, Card, Descriptions, Empty } from 'antd';
 import dayjs from 'dayjs';
 import { useReviews, useDecisions } from '../hooks/useReviews';
 import DecisionForm from '../components/DecisionForm';
@@ -42,7 +40,11 @@ export default function Reviews() {
   const { data: decisions } = useDecisions(kbId, selectedTask?.id);
 
   if (!kbId) {
-    return <Card><Empty description="请先选择知识库" style={{ marginTop: 40 }} /></Card>;
+    return (
+      <Card>
+        <Empty description="请先选择知识库" style={{ marginTop: 40 }} />
+      </Card>
+    );
   }
 
   const columns = [
@@ -108,14 +110,20 @@ export default function Reviews() {
           placeholder="状态过滤"
           allowClear
           style={{ width: 130 }}
-          onChange={(v) => { page.reset(); setStatusFilter(v); }}
+          onChange={(v) => {
+            page.reset();
+            setStatusFilter(v);
+          }}
           options={Object.entries(statusLabelMap).map(([value, label]) => ({ value, label }))}
         />
         <Select
           placeholder="类型过滤"
           allowClear
           style={{ width: 130 }}
-          onChange={(v) => { page.reset(); setTypeFilter(v); }}
+          onChange={(v) => {
+            page.reset();
+            setTypeFilter(v);
+          }}
           options={Object.entries(typeLabelMap).map(([value, label]) => ({ value, label }))}
         />
       </div>
@@ -133,7 +141,7 @@ export default function Reviews() {
         open={!!selectedTask}
         onCancel={() => setSelectedTask(null)}
         footer={null}
-        width={640}
+        width={930}
       >
         {selectedTask && (
           <div>
@@ -146,7 +154,9 @@ export default function Reviews() {
               </Descriptions.Item>
               <Descriptions.Item label="类型">{typeLabelMap[selectedTask.task_type]}</Descriptions.Item>
               <Descriptions.Item label="分配给">{selectedTask.assigned_to || '-'}</Descriptions.Item>
-              <Descriptions.Item label="描述" span={2}>{selectedTask.description}</Descriptions.Item>
+              <Descriptions.Item label="描述" span={2}>
+                {selectedTask.description}
+              </Descriptions.Item>
               <Descriptions.Item label="创建时间">
                 {dayjs(selectedTask.created_at).format('YYYY-MM-DD HH:mm')}
               </Descriptions.Item>
@@ -162,7 +172,10 @@ export default function Reviews() {
                 <DecisionForm
                   kbId={kbId!}
                   taskId={selectedTask.id}
-                  onSuccess={() => { page.reset(); setSelectedTask(null); }}
+                  onSuccess={() => {
+                    page.reset();
+                    setSelectedTask(null);
+                  }}
                 />
               </Card>
             )}
@@ -172,9 +185,14 @@ export default function Reviews() {
                 {decisions.map((d) => (
                   <Descriptions key={d.id} column={1} size="small" bordered style={{ marginBottom: 8 }}>
                     <Descriptions.Item label="决策类型">{d.decision_type}</Descriptions.Item>
+                    {d.merge_content && (
+                      <Descriptions.Item label="合并内容">{d.merge_content}</Descriptions.Item>
+                    )}
                     <Descriptions.Item label="理由">{d.rationale}</Descriptions.Item>
                     <Descriptions.Item label="决策人">{d.decided_by}</Descriptions.Item>
-                    <Descriptions.Item label="时间">{dayjs(d.decided_at).format('YYYY-MM-DD HH:mm')}</Descriptions.Item>
+                    <Descriptions.Item label="时间">
+                      {dayjs(d.decided_at).format('YYYY-MM-DD HH:mm')}
+                    </Descriptions.Item>
                   </Descriptions>
                 ))}
               </Card>

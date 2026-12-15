@@ -1,16 +1,47 @@
+import api from '../api/client';
+import { useSources } from '../hooks/useSources';
+import { useQueryClient, useMutation } from '@tanstack/react-query';
+import { invalidateEntries } from '../hooks/useEntries';
+import { DatePicker, Popconfirm } from 'antd';
 import { useSubmitTask } from '../hooks/useTasks';
 import { usePagination } from '../hooks/usePagination';
 import { useCurrentKbId } from '../hooks/useKnowledgeBases';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Table, Button, Space, Tag, Modal, Form, Input, Select, message, Card, Upload, Tooltip, Dropdown,
+  Table,
+  Button,
+  Space,
+  Tag,
+  Modal,
+  Form,
+  Input,
+  Select,
+  message,
+  Card,
+  Upload,
+  Tooltip,
+  Dropdown,
 } from 'antd';
 import type { MenuProps } from 'antd';
-import { PlusOutlined, SearchOutlined, UploadOutlined, ThunderboltOutlined, InboxOutlined, StopOutlined, UndoOutlined, MoreOutlined, DeleteOutlined } from '@ant-design/icons';
+import {
+  PlusOutlined,
+  SearchOutlined,
+  UploadOutlined,
+  ThunderboltOutlined,
+  InboxOutlined,
+  StopOutlined,
+  UndoOutlined,
+  MoreOutlined,
+  DeleteOutlined,
+} from '@ant-design/icons';
 import dayjs from 'dayjs';
 import {
-  useEntries, useCreateEntry, useDeleteEntry, useUploadDocument, useUpdateEntry,
+  useEntries,
+  useCreateEntry,
+  useDeleteEntry,
+  useUploadDocument,
+  useUpdateEntry,
 } from '../hooks/useEntries';
 import type { KnowledgeEntryRead, EntryStatus, KnowledgeEntryCreate } from '../api/types';
 import SearchBar from '../components/SearchBar';
@@ -36,11 +67,38 @@ export default function Entries() {
   const [form] = Form.useForm();
 
   const page = usePagination();
-  const { data: resultPage, isLoading } = useEntries(kbId, { status: statusFilter, ...page.params });
+  const client = useQueryClient(),
+    sources = useSources(kbId);
+  const [filters, filter] = useState<Record<string, string | undefined>>({}),
+    [ids, select] = useState<React.Key[]>([]);
+  const apply = (part: typeof filters) => {
+    select([]);
+    page.reset();
+    filter({ ...filters, ...part });
+  };
+  const batch = useMutation({
+    mutationFn: async (action: string) =>
+      api.post(`/knowledge-bases/${kbId}/entries/batch`, { ids, action }),
+    onSuccess: () => {
+      invalidateEntries(client, kbId);
+      select([]);
+      page.reset();
+      message.success('批量操作已提交');
+    },
+    onError: () => message.error('操作失败，请检查所选条目状态'),
+  });
+  const { data: resultPage, isLoading } = useEntries(kbId, {
+    status: statusFilter,
+    ...filters,
+    ...page.params,
+  });
   const createEntry = useCreateEntry(kbId);
   const deleteEntry = useDeleteEntry(kbId);
   const processEntry = useSubmitTask(kbId);
-  const processingEntryId = processEntry.isPending && processEntry.variables?.kind === 'entry' ? processEntry.variables.target_id : null;
+  const processingEntryId =
+    processEntry.isPending && processEntry.variables?.kind === 'entry'
+      ? processEntry.variables.target_id
+      : null;
   const uploadDocument = useUploadDocument(kbId);
   const updateEntry = useUpdateEntry(kbId);
 
@@ -76,7 +134,6 @@ export default function Entries() {
       message.error('删除失败');
     }
   };
-
 
   const handleProcess = (entryId: string) => {
     processEntry.mutate({ kind: 'entry', target_id: entryId });
@@ -134,13 +191,16 @@ export default function Entries() {
       title: '处理',
       key: 'processed',
       width: 80,
-      render: (_: unknown, record: KnowledgeEntryRead) => (
-        record.metadata?.processing_status === 'failed' ? <Tag color="red">失败</Tag> :
-        record.metadata?.processing_status === 'partial' ? <Tag color="orange">部分失败</Tag> :
-        isProcessed(record)
-          ? <Tag color="blue">已处理</Tag>
-          : <Tag color="default">未处理</Tag>
-      ),
+      render: (_: unknown, record: KnowledgeEntryRead) =>
+        record.metadata?.processing_status === 'failed' ? (
+          <Tag color="red">失败</Tag>
+        ) : record.metadata?.processing_status === 'partial' ? (
+          <Tag color="orange">部分失败</Tag>
+        ) : isProcessed(record) ? (
+          <Tag color="blue">已处理</Tag>
+        ) : (
+          <Tag color="default">未处理</Tag>
+        ),
     },
     {
       title: '版本',
@@ -186,9 +246,18 @@ export default function Entries() {
 
         const handleMenuClick: MenuProps['onClick'] = ({ key }) => {
           const confirmMap: Record<string, { title: string; action: () => void }> = {
-            archive: { title: '确定归档该条目？', action: () => handleStatusChange(record.id, 'archived') },
-            deprecate: { title: '确定废弃该条目？', action: () => handleStatusChange(record.id, 'deprecated') },
-            restore: { title: '确定恢复该条目为活跃状态？', action: () => handleStatusChange(record.id, 'active') },
+            archive: {
+              title: '确定归档该条目？',
+              action: () => handleStatusChange(record.id, 'archived'),
+            },
+            deprecate: {
+              title: '确定废弃该条目？',
+              action: () => handleStatusChange(record.id, 'deprecated'),
+            },
+            restore: {
+              title: '确定恢复该条目为活跃状态？',
+              action: () => handleStatusChange(record.id, 'active'),
+            },
             delete: { title: '确定删除该条目？此操作不可恢复', action: () => handleDelete(record.id) },
           };
           const item = confirmMap[key];
@@ -207,15 +276,41 @@ export default function Entries() {
           <Space size={8}>
             {!isProcessed(record) ? (
               <Tooltip title="处理条目：提取知识分块、实体和关系">
-                <Button size="small" type="primary" icon={<ThunderboltOutlined />} disabled={record.status !== 'active'} loading={processingEntryId === record.id} onClick={() => handleProcess(record.id)}>处理</Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<ThunderboltOutlined />}
+                  disabled={record.status !== 'active'}
+                  loading={processingEntryId === record.id}
+                  onClick={() => handleProcess(record.id)}
+                >
+                  处理
+                </Button>
               </Tooltip>
             ) : !hasExtractionResults(record) ? (
               <Tooltip title="上次抽取结果为空，点击重新处理">
-                <Button size="small" type="primary" icon={<ThunderboltOutlined />} disabled={record.status !== 'active'} loading={processingEntryId === record.id} onClick={() => handleProcess(record.id)}>重新处理</Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<ThunderboltOutlined />}
+                  disabled={record.status !== 'active'}
+                  loading={processingEntryId === record.id}
+                  onClick={() => handleProcess(record.id)}
+                >
+                  重新处理
+                </Button>
               </Tooltip>
             ) : (
               <Tooltip title="重新抽取知识（覆盖已有结果）">
-                <Button size="small" icon={<ThunderboltOutlined />} disabled={record.status !== 'active'} loading={processingEntryId === record.id} onClick={() => handleProcess(record.id)}>重新处理</Button>
+                <Button
+                  size="small"
+                  icon={<ThunderboltOutlined />}
+                  disabled={record.status !== 'active'}
+                  loading={processingEntryId === record.id}
+                  onClick={() => handleProcess(record.id)}
+                >
+                  重新处理
+                </Button>
               </Tooltip>
             )}
             <Dropdown menu={{ items: menuItems, onClick: handleMenuClick }} trigger={['click']}>
@@ -228,7 +323,11 @@ export default function Entries() {
   ];
 
   if (!kbId) {
-    return <Card><div style={{ textAlign: 'center', padding: 40 }}>请先选择知识库</div></Card>;
+    return (
+      <Card>
+        <div style={{ textAlign: 'center', padding: 40 }}>请先选择知识库</div>
+      </Card>
+    );
   }
 
   return (
@@ -239,7 +338,11 @@ export default function Entries() {
             placeholder="状态过滤"
             allowClear
             style={{ width: 120 }}
-            onChange={(v) => { page.reset(); setStatusFilter(v); }}
+            onChange={(v) => {
+              select([]);
+              page.reset();
+              setStatusFilter(v);
+            }}
             options={[
               { label: '活跃', value: 'active' },
               { label: '已归档', value: 'archived' },
@@ -266,14 +369,57 @@ export default function Entries() {
 
       {searchMode && (
         <Card style={{ marginBottom: 16 }}>
-          <SearchBar
-            kbId={kbId}
-            onResultClick={(entryId) => navigate(`/entries/${entryId}`)}
-          />
+          <SearchBar kbId={kbId} onResultClick={(entryId) => navigate(`/entries/${entryId}`)} />
         </Card>
       )}
 
+      <Space wrap style={{ marginBottom: 16 }}>
+        <Input.Search allowClear placeholder="标题或正文" onSearch={(keyword) => apply({ keyword })} />
+        <Select
+          allowClear
+          placeholder="数据源"
+          style={{ width: 160 }}
+          options={sources.data?.map((s) => ({ value: s.id, label: s.name }))}
+          onChange={(source_id) => apply({ source_id })}
+        />
+        <Select
+          allowClear
+          placeholder="处理状态"
+          style={{ width: 130 }}
+          options={['pending', 'processed', 'failed', 'partial'].map((value, i) => ({
+            value,
+            label: ['待处理', '已处理', '失败', '部分成功'][i],
+          }))}
+          onChange={(processing) => apply({ processing })}
+        />
+        <DatePicker.RangePicker
+          placeholder={['更新起始日', '结束日']}
+          onChange={(d) =>
+            apply({
+              updated_from: d?.[0]?.startOf('day').toISOString(),
+              updated_to: d?.[1]?.add(1, 'day').startOf('day').toISOString(),
+            })
+          }
+        />
+      </Space>
+      {!!ids.length && (
+        <div className="actions">
+          已选 {ids.length} 项{' '}
+          {['archive', 'activate', 'process'].map((action, i) => (
+            <Popconfirm
+              key={action}
+              title={`确认操作所选 ${ids.length} 条知识？`}
+              onConfirm={() => batch.mutate(action)}
+            >
+              <Button loading={batch.isPending}>{['批量归档', '批量激活', '批量处理'][i]}</Button>
+            </Popconfirm>
+          ))}
+        </div>
+      )}
       <Table
+        scroll={{ x: 1020 }}
+        rowSelection={{ selectedRowKeys: ids, onChange: select }}
+        onChange={() => select([])}
         rowKey="id"
         columns={columns}
         dataSource={resultPage?.items}

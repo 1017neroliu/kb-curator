@@ -11,22 +11,45 @@ import type {
 } from '../api/types';
 
 export function invalidateEntries(queryClient: ReturnType<typeof useQueryClient>, kbId?: string) {
-  for (const key of ['entries', 'entry', 'entryCount', 'knowledgeBase', 'graphStats', 'graphEntities', 'graphRelations']) {
+  for (const key of [
+    'versions',
+    'trends',
+    'reviews',
+    'events',
+    'taskSummary',
+    'tasks',
+    'explore',
+    'entries',
+    'entry',
+    'entryCount',
+    'knowledgeBase',
+    'graphStats',
+    'graphEntities',
+    'graphRelations',
+  ]) {
     queryClient.invalidateQueries({ queryKey: [key, kbId] });
   }
 }
 
 export function useEntries(
   kbId: string | undefined,
-  params?: { status?: EntryStatus; limit?: number; offset?: number },
+  params?: {
+    keyword?: string;
+    processing?: string;
+    source_id?: string;
+    updated_from?: string;
+    updated_to?: string;
+    status?: EntryStatus;
+    limit?: number;
+    offset?: number;
+  },
 ) {
   return useQuery({
     queryKey: ['entries', kbId, params],
     queryFn: async () => {
-      const response = await apiClient.get<KnowledgeEntryRead[]>(
-        `/knowledge-bases/${kbId}/entries`,
-        { params },
-      );
+      const response = await apiClient.get<KnowledgeEntryRead[]>(`/knowledge-bases/${kbId}/entries`, {
+        params,
+      });
       return readPage(response);
     },
     enabled: !!kbId,
@@ -64,10 +87,10 @@ export function useCreateEntry(kbId: string | undefined) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: Omit<KnowledgeEntryCreate, 'kb_id'>) => {
-      const { data } = await apiClient.post<KnowledgeEntryRead>(
-        `/knowledge-bases/${kbId}/entries`,
-        { ...body, kb_id: kbId },
-      );
+      const { data } = await apiClient.post<KnowledgeEntryRead>(`/knowledge-bases/${kbId}/entries`, {
+        ...body,
+        kb_id: kbId,
+      });
       return data;
     },
     onSuccess: () => {
