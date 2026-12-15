@@ -15,6 +15,8 @@ from kb_curator.core.logging import get_logger
 from kb_curator.models.db_tables import (
     DataSourceTable,
     EntrySearchStats,
+    EntryRevision,
+    AnswerFeedback,
     KnowledgeBaseTable,
     ProcessingTask,
     KnowledgeEntryTable,
@@ -140,7 +142,7 @@ async def delete_knowledge_base(
         await session.execute(sa_delete(ConflictTable).where(ConflictTable.kb_id == kb_id))
         # Change events
         await session.execute(sa_delete(ChangeEventTable).where(ChangeEventTable.kb_id == kb_id))
-        for model in (ProcessingTask, EntrySearchStats, KnowledgeBaseTable):
+        for model in (ProcessingTask, EntrySearchStats, EntryRevision, AnswerFeedback, KnowledgeBaseTable):
             await session.execute(sa_delete(model).where(model.kb_id == kb_id))
         # Knowledge entries
         await session.execute(

@@ -15,6 +15,7 @@ from kb_curator.core.logging import get_logger
 from kb_curator.models.db_tables import (
     ChangeEventTable,
     EntrySearchStats,
+    EntryRevision,
     ConflictTable,
     DataSourceTable,
     DecisionTable,
@@ -50,7 +51,7 @@ class PageInfo:
 # Knowledge Entry
 # ============================================================
 
-async def create_entry(session: AsyncSession, **kwargs: Any) -> KnowledgeEntryTable:
+async def create_entry(session: AsyncSession, *, commit: bool = True, **kwargs: Any) -> KnowledgeEntryTable:
     """Create a new knowledge entry."""
     entry = KnowledgeEntryTable(
         id=kwargs.get("id", uuid4().hex),
@@ -69,7 +70,10 @@ async def create_entry(session: AsyncSession, **kwargs: Any) -> KnowledgeEntryTa
     total = await search_total(session, entry.kb_id)
     if total and entry.status == "active":
         session.add(EntrySearchStats(entry_id=entry.id, kb_id=entry.kb_id, excluded=total))
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     await session.refresh(entry)
     log.info("entry_created", entry_id=entry.id, kb_id=entry.kb_id)
     return entry
@@ -91,11 +95,31 @@ async def list_entries(
     offset: int = 0,
     *,
     page: PageInfo | None = None,
+    keyword: str | None = None,
+    source_id: str | None = None,
+    processing: str | None = None,
+    updated_from: datetime | None = None,
+    updated_to: datetime | None = None,
 ) -> Sequence[KnowledgeEntryTable]:
     """List knowledge entries for a KB, optionally filtered by status."""
     stmt = select(KnowledgeEntryTable).where(KnowledgeEntryTable.kb_id == kb_id)
     if status:
         stmt = stmt.where(KnowledgeEntryTable.status == status)
+    model = KnowledgeEntryTable
+    if keyword:
+        stmt = stmt.where(model.title.icontains(keyword, autoescape=True) |
+                          model.content.icontains(keyword, autoescape=True))
+    if source_id:
+        stmt = stmt.where(model.source_id == source_id)
+    if updated_from:
+        stmt = stmt.where(model.updated_at >= updated_from)
+    if updated_to:
+        stmt = stmt.where(model.updated_at < updated_to)
+    if processing:
+        from sqlalchemy import case
+        state = func.coalesce(func.json_extract(model.metadata_json, '$.processing_status'),
+            case((func.json_extract(model.metadata_json, '$.processed') == 1, 'processed'), else_='pending'))
+        stmt = stmt.where(state == processing)
     if page is not None:
         await page.count(session, stmt)
     stmt = stmt.order_by(KnowledgeEntryTable.updated_at.desc(), KnowledgeEntryTable.id.desc()).offset(offset).limit(limit)
@@ -103,11 +127,22 @@ async def list_entries(
     return result.scalars().all()
 
 
-async def update_entry(session: AsyncSession, entry_id: str, **kwargs: Any) -> KnowledgeEntryTable | None:
+async def update_entry(session: AsyncSession, entry_id: str, *, commit: bool = True, reason: str = "编辑", **kwargs: Any) -> KnowledgeEntryTable | None:
     """Update a knowledge entry."""
     entry = await get_entry(session, entry_id)
     if not entry:
         return None
+
+    revision = "content" in kwargs and kwargs["content"] != entry.content
+    if revision:
+        session.add(EntryRevision(kb_id=entry.kb_id, entry_id=entry.id, version=entry.version,
+            title=entry.title, content=entry.content, tags=json.loads(entry.tags),
+            saved_at=entry.updated_at, replaced_by=reason))
+        meta = json.loads(entry.metadata_json or "{}") or {}
+        meta.update(kwargs.get("metadata") or {})
+        meta.update(processed=False, processing_status="pending", extraction_summary={})
+        meta.pop("processed_at", None)
+        kwargs["metadata"] = meta
 
     if "status" in kwargs and (entry.status == "active") != (kwargs["status"] == "active"):
         total = await search_total(session, entry.kb_id)
@@ -127,10 +162,13 @@ async def update_entry(session: AsyncSession, entry_id: str, **kwargs: Any) -> K
             setattr(entry, key, value)
 
     entry.updated_at = datetime.utcnow()
-    if "content" in kwargs:
+    if revision:
         entry.version = (entry.version or 0) + 1
 
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     await session.refresh(entry)
     log.info("entry_updated", entry_id=entry_id, version=entry.version)
     return entry
@@ -138,6 +176,7 @@ async def update_entry(session: AsyncSession, entry_id: str, **kwargs: Any) -> K
 
 async def delete_entry(session: AsyncSession, entry_id: str) -> bool:
     """Delete a knowledge entry."""
+    await session.execute(delete(EntryRevision).where(EntryRevision.entry_id == entry_id))
     await session.execute(delete(EntrySearchStats).where(EntrySearchStats.entry_id == entry_id))
     await session.execute(
         delete(KnowledgeEntryTable).where(KnowledgeEntryTable.id == entry_id)
@@ -348,7 +387,7 @@ async def list_expired_review_tasks(session: AsyncSession, now: datetime | None 
 # Decision
 # ============================================================
 
-async def create_decision(session: AsyncSession, **kwargs: Any) -> DecisionTable:
+async def create_decision(session: AsyncSession, *, commit: bool = True, **kwargs: Any) -> DecisionTable:
     """Create a new decision record."""
     decision = DecisionTable(
         id=kwargs.get("id", uuid4().hex),
@@ -359,7 +398,10 @@ async def create_decision(session: AsyncSession, **kwargs: Any) -> DecisionTable
         merge_content=kwargs.get("merge_content"),
     )
     session.add(decision)
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     await session.refresh(decision)
     log.info("decision_created", decision_id=decision.id,
              task_id=decision.review_task_id, decision_type=decision.decision_type)

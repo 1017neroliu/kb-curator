@@ -4,10 +4,26 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Annotated
+from typing import Annotated, Literal
+from datetime import datetime
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from kb_curator.models.db_tables import EntryRevision, KnowledgeEntryTable
+from kb_curator.services.tasks import enqueue
 from uuid import uuid4
 
-from fastapi import APIRouter, Response, Depends, HTTPException, Query, UploadFile, File, Form, status
+from fastapi import (
+    APIRouter,
+    Response,
+    Depends,
+    HTTPException,
+    Query,
+    UploadFile,
+    File,
+    Form,
+    status,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kb_curator.api.deps import SessionDep
@@ -66,6 +82,11 @@ async def list_knowledge_entries(
     response: Response,
     session: SessionDep,
     entry_status: EntryStatus | None = Query(None, alias="status"),
+    keyword: str | None = None,
+    source_id: str | None = None,
+    processing: Literal["processed", "pending", "failed", "partial"] | None = None,
+    updated_from: datetime | None = None,
+    updated_to: datetime | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> list[KnowledgeEntryRead]:
@@ -78,6 +99,11 @@ async def list_knowledge_entries(
         limit=limit,
         offset=offset,
         page=page,
+        keyword=keyword,
+        source_id=source_id,
+        processing=processing,
+        updated_from=updated_from,
+        updated_to=updated_to,
     )
     response.headers["X-Total-Count"] = str(page.total)
     return [_table_to_read(e) for e in entries]
@@ -204,11 +230,18 @@ async def search_entries(
         vector_store = get_vector_store(kb_id)
         from kb_curator.services.retrieval import record_search, retrieve
 
-        rows = await retrieve(session, vector_store, kb_id, query_embedding, body.top_k, body.filters)
-        results = [SearchResult(
-            entry_id=r["metadata"]["entry_id"], content=r["metadata"]["content"],
-            score=r.get("score", 0.0), metadata=r["metadata"],
-        ) for r in rows]
+        rows = await retrieve(
+            session, vector_store, kb_id, query_embedding, body.top_k, body.filters
+        )
+        results = [
+            SearchResult(
+                entry_id=r["metadata"]["entry_id"],
+                content=r["metadata"]["content"],
+                score=r.get("score", 0.0),
+                metadata=r["metadata"],
+            )
+            for r in rows
+        ]
         try:
             await record_search(session, kb_id, {r.entry_id for r in results})
         except Exception as e:
@@ -252,30 +285,31 @@ async def update_knowledge_entry(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found")
 
     update_data = body.model_dump(exclude_unset=True)
+    expected = update_data.pop("expected_version", None)
+    if expected is not None and expected != entry.version:
+        raise HTTPException(409, "条目已更新，请刷新后重新编辑")
+    if any(
+        not str(update_data.get(key) or "").strip()
+        for key in ("title", "content")
+        if key in update_data
+    ):
+        raise HTTPException(422, "标题与正文不能为空")
     if not update_data:
         return _table_to_read(entry)
-
     try:
-        changed = "content" in update_data and update_data["content"] != entry.content
-        if changed:
-            meta = json.loads(entry.metadata_json or "{}") or {}
-            meta.update(update_data.get("metadata") or {})
-            meta.update(processed=False, processing_status="pending", extraction_summary={})
-            meta.pop("processed_at", None)
-            update_data["metadata"] = meta
-        else:
-            update_data.pop("content", None)
-        updated = await update_entry(session, entry_id, **update_data)
-        if changed:
+        old_version = entry.version
+        updated = await update_entry(session, entry_id, commit=False, **update_data)
+        if updated and updated.version != old_version and updated.status == "active":
+            await enqueue(session, updated, commit=False)
+        await session.commit()
+        if updated and updated.version != old_version:
             await remove_index_data(kb_id, entry_id)
-        if not updated:
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update entry")
-        return _table_to_read(updated)
-    except HTTPException:
-        raise
-    except Exception as e:
-        log.error("update_entry_failed", error=str(e))
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(409, "版本冲突，请刷新后重试")
+    if not updated:
+        raise HTTPException(404, "条目不存在")
+    return _table_to_read(updated)
 
 
 @router.delete("/{entry_id}", status_code=status.HTTP_200_OK)
@@ -343,3 +377,129 @@ def _table_to_read(table) -> KnowledgeEntryRead:
         expires_at=table.expires_at,
         metadata=metadata,
     )
+
+
+class BatchRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+    action: Literal["archive", "activate", "process"]
+
+
+@router.post("/batch")
+async def batch_entries(kb_id: str, body: BatchRequest, session: SessionDep):
+    ids = set(body.ids)
+    entries = list(
+        await session.scalars(
+            select(KnowledgeEntryTable).where(
+                KnowledgeEntryTable.kb_id == kb_id, KnowledgeEntryTable.id.in_(ids)
+            )
+        )
+    )
+    if len(entries) != len(ids):
+        raise HTTPException(404, "所选条目已变化，请刷新后重试")
+    if body.action == "process" and any(e.status != "active" for e in entries):
+        raise HTTPException(409, "仅可处理活跃条目")
+    for entry in entries:
+        if body.action == "process":
+            await enqueue(session, entry, commit=False)
+        else:
+            await update_entry(
+                session,
+                entry.id,
+                status="active" if body.action == "activate" else "archived",
+                commit=False,
+            )
+    await session.commit()
+    return {"count": len(entries)}
+
+
+@router.get("/{entry_id}/versions")
+async def versions(kb_id: str, entry_id: str, session: SessionDep):
+    entry = await get_entry(session, entry_id)
+    if not entry or entry.kb_id != kb_id:
+        raise HTTPException(404, "条目不存在")
+    return list(
+        await session.scalars(
+            select(EntryRevision)
+            .where(EntryRevision.kb_id == kb_id, EntryRevision.entry_id == entry_id)
+            .order_by(EntryRevision.version.desc())
+        )
+    )
+
+
+@router.post("/{entry_id}/versions/{version}/restore", response_model=KnowledgeEntryRead)
+async def restore(
+    kb_id: str, entry_id: str, version: int, expected_version: int, session: SessionDep
+):
+    entry = await get_entry(session, entry_id)
+    snap = await session.get(EntryRevision, (kb_id, entry_id, version))
+    if not snap or not entry or entry.kb_id != kb_id:
+        raise HTTPException(404, "版本不存在")
+    if entry.content == snap.content:
+        raise HTTPException(409, "正文与当前版本相同")
+    if entry.version != expected_version:
+        raise HTTPException(409, "条目已更新，请重新对比")
+    try:
+        await update_entry(
+            session,
+            entry_id,
+            title=snap.title,
+            content=snap.content,
+            tags=snap.tags,
+            reason=f"恢复 v{version}",
+            commit=False,
+        )
+        if entry.status == "active":
+            await enqueue(session, entry, commit=False)
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(409, "版本已变化，请刷新")
+    return _table_to_read(entry)
+
+
+class Proposal(BaseModel):
+    content: str = Field(min_length=1)
+    expected_version: int
+
+
+@router.post("/{entry_id}/proposals", status_code=201)
+async def propose(kb_id: str, entry_id: str, body: Proposal, session: SessionDep):
+    from kb_curator.models.db_tables import ConflictTable, ReviewTaskTable, ChangeEventTable
+
+    entry = await get_entry(session, entry_id)
+    if not entry or entry.kb_id != kb_id:
+        raise HTTPException(404, "条目不存在")
+    if entry.version != body.expected_version:
+        raise HTTPException(409, "版本已变化，请刷新")
+    if not body.content.strip() or body.content == entry.content:
+        raise HTTPException(422, "请填写不同于原文的修订内容")
+    event = ChangeEventTable(
+        id=uuid4().hex,
+        kb_id=kb_id,
+        source_id=entry.source_id,
+        title=entry.title,
+        change_type="correction",
+        content_before=entry.content,
+        content_after=body.content,
+    )
+    conflict = ConflictTable(
+        id=uuid4().hex,
+        kb_id=kb_id,
+        change_event_id=event.id,
+        existing_entry_id=entry.id,
+        existing_content=entry.content,
+        new_content=body.content,
+        conflict_type="semantic",
+        summary=f"知识修订 · v{entry.version}",
+    )
+    task = ReviewTaskTable(
+        id=uuid4().hex,
+        kb_id=kb_id,
+        conflict_id=conflict.id,
+        task_type="conflict_resolution",
+        title=entry.title,
+        description=f"人工提交修订 · 来源 {entry.source_id}",
+    )
+    session.add_all([event, conflict, task])
+    await session.commit()
+    return {"review_id": task.id}

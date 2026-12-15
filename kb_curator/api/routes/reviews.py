@@ -6,7 +6,11 @@ from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Response, Depends, HTTPException, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import update, select
+from sqlalchemy.exc import IntegrityError
+from kb_curator.models.db_tables import AnswerFeedback, ReviewTaskTable
+from kb_curator.services.tasks import enqueue
+from kb_curator.services.crud import get_conflict, get_entry, update_entry, create_entry
 
 from kb_curator.api.deps import SessionDep
 from kb_curator.core.logging import get_logger
@@ -32,6 +36,7 @@ from kb_curator.services.crud import (
 
 class ReviewTaskUpdate(BaseModel):
     """Request body for updating a review task."""
+
     task_status: ReviewTaskStatus | None = None
     assigned_to: str | None = None
 
@@ -95,6 +100,7 @@ async def create_review(
 ) -> ReviewTaskRead:
     """Create a new review task."""
     from kb_curator.core.config import get_settings
+
     s = get_settings()
     auto_resolve_at = datetime.utcnow() + timedelta(hours=s.schedule.review_timeout_hours)
 
@@ -136,7 +142,9 @@ async def update_review(
 
     updated = await update_review_task(session, task_id, **updates)
     if not updated:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update review task")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update review task"
+        )
     return _task_to_read(updated)
 
 
@@ -171,24 +179,77 @@ async def submit_decision(
             detail=f"Review task is already {task.status}",
         )
 
-    # Create decision record
-    table = await create_decision(
-        session,
-        review_task_id=task_id,
-        decision_type=body.decision_type.value,
-        rationale=body.rationale,
-        decided_by=decided_by,
-        merge_content=body.merge_content,
+    kind = body.decision_type.value
+    if kind == "merge" and not (body.merge_content or "").strip():
+        raise HTTPException(422, "请填写合并内容")
+    if not decided_by.strip() or not body.rationale.strip():
+        raise HTTPException(422, "请填写决策人和理由")
+    claimed = await session.execute(
+        update(ReviewTaskTable)
+        .where(
+            ReviewTaskTable.id == task_id,
+            ReviewTaskTable.kb_id == kb_id,
+            ReviewTaskTable.status.in_(["pending", "in_progress"]),
+        )
+        .values(status="resolved", resolved_at=datetime.utcnow())
     )
-
-    # Update review task to resolved
-    await update_review_task(
-        session,
-        task_id,
-        status=ReviewTaskStatus.RESOLVED.value,
-        resolved_at=datetime.utcnow(),
+    if not claimed.rowcount:
+        raise HTTPException(409, "审核已完成")
+    conflict = await get_conflict(session, task.conflict_id) if task.conflict_id else None
+    if conflict and conflict.kb_id != kb_id:
+        raise HTTPException(404, "未找到关联冲突")
+    feedback = await session.scalar(
+        select(AnswerFeedback).where(
+            AnswerFeedback.kb_id == kb_id, AnswerFeedback.review_id == task_id
+        )
     )
-
+    target = None
+    try:
+        if conflict and conflict.existing_entry_id and kind in ("accept_new", "merge", "archive"):
+            entry = await get_entry(session, conflict.existing_entry_id)
+            if not entry or entry.kb_id != kb_id:
+                raise HTTPException(409, "原条目已不存在")
+            if entry.content != conflict.existing_content:
+                raise HTTPException(409, "原文已变化，请重新核对冲突")
+            if kind == "archive":
+                await update_entry(session, entry.id, status="archived", commit=False)
+            else:
+                content = body.merge_content if kind == "merge" else conflict.new_content
+                if not content.strip():
+                    raise HTTPException(422, "正文不能为空")
+                target = await update_entry(
+                    session,
+                    entry.id,
+                    content=content,
+                    reason="审核合并" if kind == "merge" else "审核采纳",
+                    commit=False,
+                )
+        elif feedback and feedback.candidate and kind in ("accept_new", "merge"):
+            target = await create_entry(
+                session,
+                kb_id=kb_id,
+                title=feedback.question[:512],
+                content=body.merge_content if kind == "merge" else feedback.answer,
+                source_id="qa",
+                metadata={"review_id": task_id},
+                tags=["问答"],
+                commit=False,
+            )
+        if target and target.status == "active":
+            await enqueue(session, target, commit=False)
+        table = await create_decision(
+            session,
+            review_task_id=task_id,
+            decision_type=kind,
+            rationale=body.rationale,
+            decided_by=decided_by,
+            merge_content=body.merge_content if kind == "merge" else None,
+            commit=False,
+        )
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(409, "知识版本已变化，请刷新后重试")
     return _decision_to_read(table)
 
 
@@ -242,3 +303,34 @@ def _decision_to_read(table) -> DecisionRead:
         merge_content=table.merge_content,
         decided_at=table.decided_at,
     )
+
+
+@router.get("/{task_id}/context")
+async def review_context(kb_id: str, task_id: str, session: SessionDep):
+    task = await get_review_task(session, task_id)
+    if not task or task.kb_id != kb_id:
+        raise HTTPException(404, "审核任务不存在")
+    if task.conflict_id:
+        conflict = await get_conflict(session, task.conflict_id)
+        if conflict and conflict.kb_id == kb_id:
+            return dict(
+                kind="conflict",
+                old=conflict.existing_content,
+                new=conflict.new_content,
+                entry_id=conflict.existing_entry_id,
+                summary=conflict.summary,
+                severity=conflict.severity,
+            )
+    row = await session.scalar(
+        select(AnswerFeedback).where(
+            AnswerFeedback.kb_id == kb_id, AnswerFeedback.review_id == task_id
+        )
+    )
+    if row:
+        return dict(
+            kind="candidate" if row.candidate else "feedback",
+            old="",
+            new=row.answer,
+            summary=row.question,
+        )
+    return dict(kind="record")

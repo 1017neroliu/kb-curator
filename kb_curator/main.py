@@ -15,6 +15,7 @@ from kb_curator.api.routes import (
     events,
     knowledge_bases,
     knowledge_graph,
+    operations,
     qa,
     quality,
     reviews,
@@ -135,6 +136,7 @@ def create_app() -> FastAPI:
     app.include_router(quality.router, prefix="/api/v1")
     app.include_router(knowledge_graph.router, prefix="/api/v1")
     app.include_router(agent.router, prefix="/api/v1")
+    app.include_router(operations.router, prefix="/api/v1")
     app.include_router(qa.router, prefix="/api/v1")
 
     return app

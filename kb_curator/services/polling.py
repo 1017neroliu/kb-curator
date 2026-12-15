@@ -214,7 +214,7 @@ async def _poll(session, source, classifier, create_entries, progress) -> PollRe
                 metadata=meta,
             )
             if entry:
-                await update_entry(session, entry.id, **fields)
+                await update_entry(session, entry.id, reason="数据源同步", **fields)
                 result.updated += 1
             else:
                 entry = await create_entry(

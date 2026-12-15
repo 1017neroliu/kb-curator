@@ -174,3 +174,30 @@ class ProcessingTask(Base):
         Index("uq_processing_active", kb_id, kind, target_id, unique=True,
               sqlite_where=status.in_(["queued", "running"])),
     )
+
+
+class EntryRevision(Base):
+    """正文变化时保存替换前的版本。"""
+
+    __tablename__ = 'entry_revisions'
+    kb_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    entry_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(512))
+    tags: Mapped[list[str]] = mapped_column(JSON)
+    content: Mapped[str] = mapped_column(Text)
+    saved_at: Mapped[datetime] = mapped_column(DateTime)
+    replaced_by: Mapped[str] = mapped_column(String(64))
+
+
+class AnswerFeedback(Base):
+    __tablename__ = 'answer_feedback'
+    kb_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    message_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    rating: Mapped[str | None] = mapped_column(String(16))
+    note: Mapped[str] = mapped_column(Text, default='')
+    review_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    candidate: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

@@ -143,6 +143,7 @@ class KnowledgeEntryCreate(BaseModel):
 
 class KnowledgeEntryUpdate(BaseModel):
     """Request body for updating a knowledge entry."""
+    expected_version: int | None = None
     title: str | None = None
     content: str | None = None
     tags: list[str] | None = None

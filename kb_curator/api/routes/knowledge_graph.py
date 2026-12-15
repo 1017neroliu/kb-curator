@@ -327,3 +327,54 @@ async def get_graph_stats(
     except Exception as e:
         log.error("get_stats_failed", error=str(e))
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@router.get('/explore')
+async def explore(kb_id:str, center:str|None=None, keyword:str='', entity_type:str='',
+                  orphan:bool=False, depth:int=Query(1,ge=1,le=2)):
+    """限定节点与边的数量，避免把整个图谱送到浏览器。"""
+    from kb_curator.services.graph_store import get_graph_store
+    store=get_graph_store()
+    params={'kb':kb_id,'q':keyword,'type':entity_type,'center':center,'orphan':orphan}
+    if center:
+        query='''MATCH (c:Entity {kb_id:$kb,id:$center})
+          MATCH p=(c)-[:RELATES*0..DEPTH]-(e:Entity {kb_id:$kb})
+          WHERE all(n IN nodes(p) WHERE n.kb_id=$kb)
+          WITH e, min(length(p)) AS distance ORDER BY distance,e.name,e.id LIMIT 61
+        '''.replace('DEPTH',str(depth))
+    else:
+        query='''MATCH (e:Entity {kb_id:$kb}) WHERE toLower(e.name) CONTAINS toLower($q)
+            AND ($type='' OR e.entity_type=$type) AND (NOT $orphan OR NOT (e)--())
+            WITH e, 0 AS distance ORDER BY e.name,e.id LIMIT 61 '''
+    nodes=await store.execute_query(query+''' RETURN e.id AS id,e.name AS name,e.entity_type AS type,
+      coalesce(e.entry_ids,[]) AS entries,distance,COUNT { (e)--(:Entity {kb_id:$kb}) } AS degree''',params)
+    ids=[n['id'] for n in nodes[:60]]
+    edges=await store.execute_query('''MATCH (a:Entity {kb_id:$kb})-[r:RELATES]->(b:Entity {kb_id:$kb})
+        WHERE a.id IN $ids AND b.id IN $ids RETURN a.id AS source,b.id AS target,r.relation_type AS label,r.id AS id
+        ORDER BY id LIMIT 181''',{'kb':kb_id,'ids':ids}) if ids else []
+    return {'nodes':nodes[:60],'edges':edges[:180],'truncated':len(nodes)>60 or len(edges)>180}
+
+
+@router.post('/entities/{entity_id}/merge')
+async def merge_duplicate(kb_id:str,entity_id:str,duplicate_id:str):
+    """仅合并同库同名同类型节点，保留主节点属性与两端来源。"""
+    from kb_curator.services.graph_store import get_graph_store
+    store=get_graph_store()
+    rows=await store.execute_write('''
+    MATCH (a:Entity {kb_id:$kb,id:$keep}), (b:Entity {kb_id:$kb,id:$drop})
+    WHERE a<>b AND a.name=b.name AND a.entity_type=b.entity_type
+      AND NOT EXISTS { MATCH (b)-[x]-(other) WHERE type(x)<>'RELATES' OR coalesce(other.kb_id,'')<>$kb }
+    SET a.entry_ids=reduce(ids=coalesce(a.entry_ids,[]), id IN coalesce(b.entry_ids,[]) |
+        CASE WHEN id IN ids THEN ids ELSE ids+[id] END)
+    WITH a,b OPTIONAL MATCH (b)-[r:RELATES]-(n:Entity {kb_id:$kb})
+    WITH a,b,collect(DISTINCT r) AS links
+    UNWIND CASE WHEN size(links)=0 THEN [null] ELSE links END AS rel
+    WITH a,b,rel,CASE WHEN startNode(rel)=b THEN a ELSE startNode(rel) END AS src,
+        CASE WHEN endNode(rel)=b THEN a ELSE endNode(rel) END AS dst
+    FOREACH (item IN CASE WHEN rel IS NULL THEN [] ELSE [rel] END |
+        CREATE (src)-[copy:RELATES]->(dst) SET copy=properties(item))
+    WITH DISTINCT a,b DETACH DELETE b RETURN a.id AS id
+    ''',{'kb':kb_id,'keep':entity_id,'drop':duplicate_id})
+    if not rows:
+        raise HTTPException(409,'请确认两个节点同名、同类型且仍存在')
+    return rows[0]
